@@ -75,7 +75,7 @@ export async function GET(request: NextRequest) {
     for (const page of pages.data || []) {
       if (!page.id || !page.access_token) continue;
       await prisma.facebookPage.upsert({
-        where: { pageId: page.id },
+        where: { userId_pageId: { userId: user.id, pageId: page.id } },
         create: {
           userId: user.id,
           pageId: page.id,
