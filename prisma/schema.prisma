@@ -1,0 +1,73 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+  pages     FacebookPage[]
+  jobs      PublishJob[]
+  snapshots AnalyticsSnapshot[]
+}
+
+model FacebookPage {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pageId         String   @unique
+  name           String
+  accessTokenEnc String?
+  tokenExpiresAt DateTime?
+  createdAt      DateTime @default(now())
+  jobs           PublishJob[]
+}
+
+model PublishJob {
+  id            String   @id @default(cuid())
+  userId        String
+  pageRecordId  String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  page          FacebookPage @relation(fields: [pageRecordId], references: [id], onDelete: Cascade)
+  title         String
+  caption       String   @default("")
+  mediaUrl      String?
+  format        String   @default("VIDEO")
+  status        String   @default("DRAFT")
+  scheduledAt   DateTime?
+  publishedAt   DateTime?
+  metaPostId    String?
+  watermarkText String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model AnalyticsSnapshot {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pageId      String
+  date        DateTime
+  views       Int      @default(0)
+  reach       Int      @default(0)
+  reactions   Int      @default(0)
+  comments    Int      @default(0)
+  shares      Int      @default(0)
+  createdAt   DateTime @default(now())
+  @@unique([pageId, date])
+  @@index([userId, date])
+}
+
+model AiSuggestion {
+  id        String   @id @default(cuid())
+  userId    String
+  prompt    String
+  result    String
+  createdAt DateTime @default(now())
+}
