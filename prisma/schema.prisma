@@ -27,6 +27,9 @@ model FacebookPage {
   tokenExpiresAt DateTime?
   createdAt      DateTime @default(now())
   jobs           PublishJob[]
+
+  @@unique([userId, pageId])
+  @@index([pageId])
 }
 
 model PublishJob {
