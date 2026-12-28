@@ -8,13 +8,14 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  createdAt DateTime @default(now())
-  pages     FacebookPage[]
-  jobs      PublishJob[]
-  snapshots AnalyticsSnapshot[]
+  id         String   @id @default(cuid())
+  metaUserId String   @unique
+  email      String?  @unique
+  name       String?
+  createdAt  DateTime @default(now())
+  pages      FacebookPage[]
+  jobs       PublishJob[]
+  snapshots  AnalyticsSnapshot[]
 }
 
 model FacebookPage {
