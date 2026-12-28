@@ -21,7 +21,7 @@ model FacebookPage {
   id             String   @id @default(cuid())
   userId         String
   user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  pageId         String   @unique
+  pageId         String
   name           String
   accessTokenEnc String?
   tokenExpiresAt DateTime?
