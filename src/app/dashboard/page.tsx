@@ -45,6 +45,8 @@ function DashboardInner() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyPageId, setBusyPageId] = useState<string | null>(null);
+  const [syncingAnalytics, setSyncingAnalytics] = useState(false);
+  const [analyticsMessage, setAnalyticsMessage] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -105,6 +107,23 @@ function DashboardInner() {
       setError(err instanceof Error ? err.message : "Failed to disconnect Page.");
     } finally {
       setBusyPageId(null);
+    }
+  }
+
+  async function syncAnalytics() {
+    setSyncingAnalytics(true);
+    setAnalyticsMessage("");
+    try {
+      const response = await fetch("/api/analytics", { method: "POST" });
+      const result = (await response.json().catch(() => ({}))) as { note?: string; error?: string; syncedPages?: number; syncedDays?: number; failedPages?: string[] };
+      if (!response.ok) throw new Error(result.note || result.error || "Could not sync Meta Insights.");
+      await load();
+      const failed = result.failedPages?.length || 0;
+      setAnalyticsMessage(`Synced ${result.syncedPages || 0} Page(s), ${result.syncedDays || 0} daily records.${failed ? ` ${failed} Page(s) need attention.` : ""}`);
+    } catch (err) {
+      setAnalyticsMessage(err instanceof Error ? err.message : "Analytics sync failed.");
+    } finally {
+      setSyncingAnalytics(false);
     }
   }
 
@@ -251,7 +270,13 @@ function DashboardInner() {
       </section>
 
       <section className="section">
-        <h2>Analytics</h2>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <h2>Analytics</h2>
+          <button onClick={syncAnalytics} disabled={syncingAnalytics || pages.length === 0} className="pill" style={{ cursor: syncingAnalytics || pages.length === 0 ? "not-allowed" : "pointer", opacity: syncingAnalytics || pages.length === 0 ? 0.6 : 1 }}>
+            {syncingAnalytics ? "Syncing…" : "Sync Insights"}
+          </button>
+        </div>
+        {analyticsMessage && <p role="status" className="muted">{analyticsMessage}</p>}
         <div className="panel">
           {!analytics || analytics.status !== "ok" ? (
             <p className="muted" style={{ margin: 0, lineHeight: 1.6 }}>
@@ -264,11 +289,9 @@ function DashboardInner() {
                   <tr style={{ textAlign: "left", borderBottom: "1px solid var(--line)", color: "var(--muted)" }}>
                     <th style={{ padding: "8px 6px" }}>Date</th>
                     <th style={{ padding: "8px 6px" }}>Page ID</th>
-                    <th style={{ padding: "8px 6px" }}>Views</th>
-                    <th style={{ padding: "8px 6px" }}>Reach</th>
+                    <th style={{ padding: "8px 6px" }}>Media views</th>
+                    <th style={{ padding: "8px 6px" }}>Unique viewers</th>
                     <th style={{ padding: "8px 6px" }}>Reactions</th>
-                    <th style={{ padding: "8px 6px" }}>Comments</th>
-                    <th style={{ padding: "8px 6px" }}>Shares</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -279,8 +302,6 @@ function DashboardInner() {
                       <td style={{ padding: "8px 6px" }}>{row.views}</td>
                       <td style={{ padding: "8px 6px" }}>{row.reach}</td>
                       <td style={{ padding: "8px 6px" }}>{row.reactions}</td>
-                      <td style={{ padding: "8px 6px" }}>{row.comments}</td>
-                      <td style={{ padding: "8px 6px" }}>{row.shares}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -295,7 +316,7 @@ function DashboardInner() {
         <div className="tools">
           <div className="panel tool">
             <h3>Meta Graph API</h3>
-            <p>Configured version: <code>{health?.metaGraphApiVersion || "v27.0"}</code>. Required permissions for public publishing: <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code>.</p>
+            <p>Configured version: <code>{health?.metaGraphApiVersion || "v27.0"}</code>. Publishing: <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code>. Analytics additionally requires <code>read_insights</code> and the Page ANALYZE task.</p>
           </div>
           <div className="panel tool">
             <h3>Media Storage &amp; Upload</h3>
