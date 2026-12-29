@@ -6,6 +6,7 @@ export type AuditEventType =
   | "OAUTH_CALLBACK_ERR"
   | "PAGE_DISCONNECT"
   | "DRAFT_CREATE"
+  | "DRAFT_BATCH_CREATE"
   | "DRAFT_UPDATE"
   | "DRAFT_DELETE"
   | "AI_SUGGEST"
