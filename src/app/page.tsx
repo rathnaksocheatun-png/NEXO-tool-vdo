@@ -1,2 +1,48 @@
-const cards=[{icon:"✦",title:"AI Content Studio",desc:"Generate caption ideas, hooks, and publishing copy for your videos.",tag:"PHASE 5"},{icon:"▥",title:"Analytics",desc:"Review page performance snapshots, reach, views, reactions, and shares.",tag:"PHASE 5"},{icon:"▶",title:"Reels & Stories",desc:"Prepare vertical video publishing drafts and format-specific metadata.",tag:"PHASE 5"},{icon:"◈",title:"Watermark Studio",desc:"Set a consistent brand watermark for outgoing video assets.",tag:"PHASE 5"},{icon:"▣",title:"Build Publisher",desc:"Create a publishing draft, select a connected page, and schedule content.",tag:"CORE"},{icon:"⚙",title:"Page Connections",desc:"Connect Facebook Pages securely through Meta OAuth when credentials are configured.",tag:"SETUP"}];
-export default function Home(){return <main className="shell"><header className="top"><div className="brand">NE<span>X</span>O</div><div className="pill">● WORKSPACE PREVIEW</div></header><section className="hero"><div><div className="eyebrow">Creator operations platform</div><h1>Publish smarter.<br/>Grow with clarity.</h1><div className="muted">One workspace for your Facebook video workflow.</div></div><a className="button" href="/build" style={{textDecoration:"none"}}>Open Build Studio ↗</a></section><section className="grid"><div className="panel"><div className="status">CONNECTED PAGES</div><div className="metric">—</div><div className="muted">Connect Meta to load pages</div></div><div className="panel"><div className="status">PUBLISHED VIDEOS</div><div className="metric">—</div><div className="muted">Live data not connected</div></div><div className="panel"><div className="status">TOTAL VIEWS</div><div className="metric">—</div><div className="muted">Awaiting analytics sync</div></div><div className="panel"><div className="status">SCHEDULED</div><div className="metric">—</div><div className="muted">No publishing queue yet</div></div></section><section className="section"><h2>Workspace tools</h2><div className="tools">{cards.map(c=><article className="panel tool" key={c.title}><div className="icon">{c.icon}</div><div className="eyebrow">{c.tag}</div><h3>{c.title}</h3><p>{c.desc}</p></article>)}</div></section><section className="section panel"><div className="eyebrow">Integration status</div><h2>Meta publishing is safely locked until setup is complete.</h2><p className="muted">Add your Meta App ID, App Secret, redirect URI, and verified Page permissions in the hosting environment. Secrets must stay server-side. This preview does not pretend to publish or show live analytics without valid Meta authorization.</p><div className="status">API health: <a href="/api/health" style={{color:"var(--green)"}}>/api/health</a></div></section><footer className="footer">NEXO · Facebook multi-page video publishing workspace · Secure by default</footer></main>}
+"use client";
+
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+
+function LoginScreen() {
+  const params = useSearchParams();
+  const facebook = params.get("facebook");
+  const reason = params.get("reason");
+
+  return (
+    <main style={{minHeight:"100vh",display:"grid",placeItems:"center",padding:24}}>
+      <section style={{width:"100%",maxWidth:460}}>
+        <div style={{textAlign:"center",marginBottom:34}}>
+          <div style={{fontFamily:"Space Grotesk",fontWeight:700,fontSize:34,letterSpacing:3}}>NE<span style={{color:"var(--green)"}}>X</span>O</div>
+          <div className="eyebrow" style={{marginTop:12}}>FACEBOOK VIDEO PUBLISHING</div>
+        </div>
+        <div className="panel" style={{padding:30}}>
+          {facebook === "connected" ? (
+            <>
+              <div className="icon" style={{marginBottom:20}}>✓</div>
+              <h1 style={{fontFamily:"Space Grotesk",fontSize:27,margin:"0 0 10px"}}>Facebook connected</h1>
+              <p className="muted" style={{lineHeight:1.7}}>Your Facebook account authorization was received and available Pages were saved to NEXO. Publishing remains disabled until the required Meta permissions and publishing flow are verified.</p>
+              <a className="button" href="/build" style={{display:"inline-block",textDecoration:"none",marginTop:14}}>Open Build Studio ↗</a>
+            </>
+          ) : (
+            <>
+              <h1 style={{fontFamily:"Space Grotesk",fontSize:28,margin:"0 0 10px"}}>Welcome to NEXO</h1>
+              <p className="muted" style={{lineHeight:1.7,marginBottom:26}}>Connect your Facebook account to securely discover and manage the Pages you are authorized to access.</p>
+              {facebook === "error" && <div role="alert" style={{padding:12,borderRadius:10,border:"1px solid #713d3d",background:"#281616",color:"#ffb8b8",fontSize:13,marginBottom:18}}>{reason || "Facebook connection failed. Please try again."}</div>}
+              {facebook === "cancelled" && <div role="status" style={{padding:12,borderRadius:10,border:"1px solid var(--line)",color:"var(--muted)",fontSize:13,marginBottom:18}}>Facebook connection was cancelled.</div>}
+              <a href="/api/meta/connect" className="button" style={{display:"flex",justifyContent:"center",alignItems:"center",gap:10,textDecoration:"none",width:"100%",padding:15}}>
+                <span style={{fontSize:18}}>f</span> Continue with Facebook
+              </a>
+              <p className="muted" style={{fontSize:12,lineHeight:1.6,marginTop:20}}>You will be redirected to Facebook to approve access. NEXO does not ask for or store your Facebook password.</p>
+              <div style={{borderTop:"1px solid var(--line)",marginTop:22,paddingTop:18,fontSize:12,color:"var(--muted)",textAlign:"center"}}>By continuing, you agree to our <a href="/privacy" style={{color:"var(--green)"}}>Privacy Policy</a> and <a href="/data-deletion" style={{color:"var(--green)"}}>Data Deletion</a>.</div>
+            </>
+          )}
+        </div>
+        <p style={{textAlign:"center",fontSize:12,color:"var(--muted)",marginTop:22}}>NEXO · Secure Facebook Page connection</p>
+      </section>
+    </main>
+  );
+}
+
+export default function Home() {
+  return <Suspense fallback={<main className="shell">Loading NEXO…</main>}><LoginScreen /></Suspense>;
+}
