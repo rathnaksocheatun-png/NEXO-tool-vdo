@@ -13,6 +13,8 @@ export type AuditEventType =
   | "ACCOUNT_DELETE"
   | "META_DATA_DELETION_CALLBACK"
   | "META_DEAUTHORIZE_CALLBACK"
+  | "META_WEBHOOK_VERIFY"
+  | "META_WEBHOOK_EVENT"
   | "RATE_LIMIT_HIT"
   | "CSRF_REJECTED";
 
@@ -59,4 +61,3 @@ export function logAudit(
   // Structured JSON log for Railway log ingestion
   console.log(JSON.stringify(entry));
 }
-
