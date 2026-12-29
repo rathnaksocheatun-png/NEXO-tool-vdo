@@ -1,5 +1,7 @@
 node_modules
 .next
+.test-dist
+tsconfig.tsbuildinfo
 .env
 .env.*
 !.env.example

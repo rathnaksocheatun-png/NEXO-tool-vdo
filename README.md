@@ -1,44 +1,42 @@
 # NEXO
 
-NEXO is a Next.js application scaffold for a Facebook multi-page video publishing SaaS.
+NEXO is a Next.js App Router + TypeScript + Prisma/PostgreSQL SaaS for managing Facebook multi-Page video publishing workflows.
 
-## Important current status
+## Honest feature status
 
-The GitHub repository was empty when work began in this session. The current code is a new foundation and dashboard preview, **not a continuation of verified Phase 0–4 implementation**. Do not represent it as production-ready or as having completed Phase 5.
+### Implemented & verified in this build
+- **Facebook Login & encrypted sessions**: AES-256-GCM encrypted, HTTP-only, `SameSite=Lax`, `Secure`-in-production session cookies (`nexo_session`) with daily rotation, expiry, DB existence verification, and CSRF-protected sign-out (`POST /api/auth/logout`). Facebook Login is the only supported sign-in method for this MVP.
+- **Meta OAuth & Page management**: Configurable Graph API version (default `v27.0`), timing-safe `state` validation, short-lived to long-lived User token exchange (`fb_exchange_token`), paginated `/me/accounts` discovery, AES-256-GCM encrypted Page access token storage, `/dashboard` Page list showing only the authenticated user's Pages, reconnect flow, and CSRF-protected disconnect (`DELETE /api/pages/[id]`).
+- **Persistent drafts**: Authenticated CRUD API (`/api/drafts`, `/api/drafts/[id]`) and upgraded Build Studio (`/build`) supporting `VIDEO`, `REEL`, and `STORY` draft metadata scoped strictly to the signed-in user and owned Pages. Clients cannot spoof `status: "PUBLISHED"` or `metaPostId`.
+- **AI content suggestions**: Server-side OpenAI-compatible provider adapter (`OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`) with timeout/rate-limit handling, authenticated `AiSuggestion` history persistence, and clearly labelled `local-template` fallback when no provider key is configured.
+- **Security controls**: Same-origin CSRF verification on state-changing routes, sliding-window rate limiting, structured secret-redacted JSON audit logging, strict Zod validation, and automated unit/security tests (`npm test`).
+- **Data deletion**: Executable self-service account deletion (`POST /api/account/delete` on `/data-deletion`) using a Prisma transaction that removes only the authenticated user's records, plus Meta's HMAC-SHA256 `signed_request` Data Deletion callback (`POST /api/meta/data-deletion`).
 
-Implemented in this scaffold:
-- Next.js App Router + TypeScript dashboard
-- Prisma/PostgreSQL schema for users, Pages, publishing jobs, analytics snapshots, and AI suggestions
-- Health endpoint
-- Meta OAuth authorization redirect starter
-- Local-template content suggestion endpoint and Build Studio UI
-- Privacy and data-deletion information page templates
-- Docker/Railway build configuration and CI workflow
+### Safely disabled / awaiting external setup or Meta approval
+- **Live video publishing & scheduled worker**: `POST /api/publish` verifies auth, ownership, CSRF, and explicit confirmation, then returns `503 approval_required` until `META_PUBLISHING_ENABLED=true`, private object storage is configured, and a background publishing worker is deployed. Reels and Stories publishing remain disabled pending Meta App Review and media pipeline verification.
+- **Video upload & private storage**: Disabled until `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` are configured. Large media files are never stored on the application container filesystem.
+- **Watermark rendering/transcoding**: Disabled until `WATERMARK_WORKER_URL` and object storage are configured.
+- **Automated Meta analytics ingestion**: `GET /api/analytics` returns only real stored `AnalyticsSnapshot` records owned by the user, or honest `no_pages` / `no_data` status. Note Meta's 2026 transition from reach/impressions to media views/viewers in Page Insights.
+- **Legal/operator details**: Replace the contact placeholder in `/privacy` and `/data-deletion` with the verified legal operator details before public App Review submission.
 
-Not yet implemented or verified:
-- Real user authentication, sessions, authorization, and account recovery
-- Complete Meta OAuth callback, secure token encryption/storage, Page selection, and token refresh
-- Actual AI provider integration
-- Actual analytics ingestion from Meta
-- Real video upload, scheduled publishing worker, and Facebook Reels/Stories publishing
-- Video watermark rendering/transcoding pipeline
-- Executable account/data deletion workflow
-- End-to-end tests, successful CI run, and a verified live deployment
+## Meta App Review & permissions
 
-## Local setup
+NEXO requests the minimum required permissions for Page discovery and publishing:
+- `pages_show_list`
+- `pages_read_engagement`
+- `pages_manage_posts`
 
-1. Use Node.js 20+ and PostgreSQL.
-2. Copy .env.example to .env and set DATABASE_URL and APP_URL.
-3. Run npm install.
-4. Run npm run db:generate and npm run db:push.
-5. Run npm run dev.
+While in **Development Mode**, Standard Access works only for users holding a role on the Meta app (Admin, Developer, Tester). To serve external users, complete **Business Verification** and **Meta App Review** for Advanced Access on each permission, and configure the Data Deletion Callback URL to `https://nexo-tool.up.railway.app/api/meta/data-deletion`.
 
-## Meta configuration
+## Local development
 
-Create and configure a Meta developer app first. Set META_APP_ID, META_APP_SECRET, and META_REDIRECT_URI as server-side environment variables. Never commit secrets. Real publishing requires valid Meta authorization, required permissions, Page access tokens, and any applicable Meta App Review/Business Verification.
+1. Node.js 20+ and PostgreSQL.
+2. Copy `.env.example` to `.env` and fill in values (never commit `.env`).
+3. Run `npm install`.
+4. Run `npm run db:generate`.
+5. Run `npm run lint`, `npm test`, and `npm run build`.
+6. Start with `npm run dev`.
 
-## Deploy
+## Deployment
 
-Railway can build from the included Dockerfile and use /api/health as the health check. Configure PostgreSQL and environment variables in Railway before expecting database-backed features to work.
-
-The privacy and data-deletion pages are templates; replace operator/contact placeholders and implement the actual deletion workflow before public launch.
+Railway builds from `Dockerfile` and checks `/api/health`. Required production environment variable names (values stored in Railway only): `APP_URL`, `DATABASE_URL`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, `META_TOKEN_ENCRYPTION_KEY`. Optional: `SESSION_SECRET`, `META_GRAPH_API_VERSION`, `META_PUBLISHING_ENABLED`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `WATERMARK_WORKER_URL`.

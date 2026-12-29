@@ -1,7 +1,414 @@
 "use client";
-import { useState } from "react";
-export default function BuildPage(){
- const [topic,setTopic]=useState(""); const [format,setFormat]=useState("VIDEO"); const [language,setLanguage]=useState("en"); const [result,setResult]=useState(""); const [busy,setBusy]=useState(false); const [error,setError]=useState("");
- async function generate(e:React.FormEvent){e.preventDefault();setBusy(true);setError("");setResult("");try{const r=await fetch("/api/phase5/ai-suggest",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({topic,format,language})});const data=await r.json();if(!r.ok)throw new Error(data.error||"Could not generate draft");setResult(data.result+"\n\n"+data.note);}catch(err){setError(err instanceof Error?err.message:"Request failed");}finally{setBusy(false);}}
- return <main className="shell"><header className="top"><a href="/" className="brand" style={{color:"inherit",textDecoration:"none"}}>NE<span>X</span>O</a><a href="/" className="pill" style={{textDecoration:"none"}}>← DASHBOARD</a></header><section className="hero"><div><div className="eyebrow">NEXO BUILD STUDIO</div><h1>Build your next<br/>video post.</h1><p className="muted">Create a structured content draft for your Facebook video workflow.</p></div></section><section className="panel" style={{maxWidth:760}}><form onSubmit={generate} style={{display:"grid",gap:18}}><label>What is your video about?<textarea required minLength={3} maxLength={300} value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Example: 5 tips for small business owners..." rows={4} style={{display:"block",width:"100%",marginTop:8,padding:14,borderRadius:10,border:"1px solid var(--line)",background:"#080d0a",color:"var(--white)"}}/></label><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}><label>Format<select value={format} onChange={e=>setFormat(e.target.value)} style={{display:"block",width:"100%",marginTop:8,padding:12,borderRadius:10,background:"#080d0a",color:"var(--white)",border:"1px solid var(--line)"}}><option value="VIDEO">Video</option><option value="REEL">Reel</option><option value="STORY">Story</option></select></label><label>Language<select value={language} onChange={e=>setLanguage(e.target.value)} style={{display:"block",width:"100%",marginTop:8,padding:12,borderRadius:10,background:"#080d0a",color:"var(--white)",border:"1px solid var(--line)"}}><option value="en">English</option><option value="km">Khmer</option></select></label></div><button className="button" disabled={busy||topic.trim().length<3}>{busy?"Building draft…":"Generate content draft ↗"}</button></form>{error&&<p style={{color:"#ff9b9b"}}>{error}</p>}{result&&<section className="section"><div className="eyebrow">DRAFT PREVIEW</div><pre style={{whiteSpace:"pre-wrap",fontFamily:"inherit",lineHeight:1.8,background:"#080d0a",border:"1px solid var(--line)",padding:18,borderRadius:12}}>{result}</pre><button className="button" onClick={()=>navigator.clipboard.writeText(result)}>Copy draft</button></section>}</section><p className="muted" style={{fontSize:13,marginTop:20}}>Current build uses a local draft template. AI provider integration, saving drafts to an authenticated account, watermark rendering, and live Meta publishing are not enabled yet.</p></main>;
+
+import { useCallback, useEffect, useState } from "react";
+
+type PageOption = {
+  id: string;
+  pageId: string;
+  name: string;
+  hasToken: boolean;
+};
+
+type DraftItem = {
+  id: string;
+  pageRecordId: string;
+  title: string;
+  caption: string;
+  format: "VIDEO" | "REEL" | "STORY";
+  mediaUrl: string | null;
+  watermarkText: string | null;
+  status: string;
+  scheduledAt: string | null;
+  metaPostId: string | null;
+  updatedAt: string;
+  page: { id: string; pageId: string; name: string };
+};
+
+export default function BuildPage() {
+  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [pages, setPages] = useState<PageOption[]>([]);
+  const [drafts, setDrafts] = useState<DraftItem[]>([]);
+
+  // AI suggestion state
+  const [topic, setTopic] = useState("");
+  const [format, setFormat] = useState<"VIDEO" | "REEL" | "STORY">("VIDEO");
+  const [language, setLanguage] = useState<"en" | "km">("en");
+  const [suggestion, setSuggestion] = useState("");
+  const [aiMode, setAiMode] = useState<string>("");
+  const [aiNote, setAiNote] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+
+  // Persistent draft form state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [pageRecordId, setPageRecordId] = useState("");
+  const [title, setTitle] = useState("");
+  const [caption, setCaption] = useState("");
+  const [watermarkText, setWatermarkText] = useState("");
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  const loadWorkspace = useCallback(async () => {
+    try {
+      const meRes = await fetch("/api/auth/me", { cache: "no-store" });
+      if (!meRes.ok) {
+        setAuthenticated(false);
+        return;
+      }
+      setAuthenticated(true);
+      const [pagesRes, draftsRes] = await Promise.all([
+        fetch("/api/pages", { cache: "no-store" }),
+        fetch("/api/drafts", { cache: "no-store" }),
+      ]);
+      if (pagesRes.ok) {
+        const pd = (await pagesRes.json()) as { pages: PageOption[] };
+        setPages(pd.pages);
+        if (pd.pages.length > 0 && !pageRecordId) {
+          setPageRecordId(pd.pages[0].id);
+        }
+      }
+      if (draftsRes.ok) {
+        const dd = (await draftsRes.json()) as { drafts: DraftItem[] };
+        setDrafts(dd.drafts);
+      }
+    } catch {
+      setAuthenticated(false);
+    }
+  }, [pageRecordId]);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  async function generate(e: React.FormEvent) {
+    e.preventDefault();
+    setAiBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const r = await fetch("/api/phase5/ai-suggest", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ topic, format, language }),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || "Could not generate draft");
+      setSuggestion(data.result);
+      setAiMode(data.mode || "local-template");
+      setAiNote(data.note || "");
+      if (!title.trim()) setTitle(topic.trim().slice(0, 140));
+      setCaption(data.result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Request failed");
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function saveDraft(e: React.FormEvent) {
+    e.preventDefault();
+    setSaveBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const payload = {
+        pageRecordId,
+        title,
+        caption,
+        format,
+        watermarkText: watermarkText.trim() || null,
+      };
+      const url = editingId ? `/api/drafts/${editingId}` : "/api/drafts";
+      const method = editingId ? "PATCH" : "POST";
+      const r = await fetch(url, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || "Could not save draft");
+      setMessage(editingId ? "Draft updated." : "Draft saved to your account.");
+      setEditingId(data.draft.id);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Save failed");
+    } finally {
+      setSaveBusy(false);
+    }
+  }
+
+  function reopenDraft(draft: DraftItem) {
+    setEditingId(draft.id);
+    setPageRecordId(draft.pageRecordId);
+    setTitle(draft.title);
+    setCaption(draft.caption);
+    setFormat(draft.format);
+    setWatermarkText(draft.watermarkText || "");
+    setMessage(`Editing draft: "${draft.title}"`);
+    setError("");
+  }
+
+  function resetDraftForm() {
+    setEditingId(null);
+    setTitle("");
+    setCaption("");
+    setWatermarkText("");
+    setMessage("");
+    setError("");
+  }
+
+  async function deleteDraft(id: string, draftTitle: string) {
+    if (!window.confirm(`Delete draft "${draftTitle}"?`)) return;
+    setError("");
+    setMessage("");
+    const r = await fetch(`/api/drafts/${id}`, { method: "DELETE" });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      setError(d.error || "Could not delete draft.");
+      return;
+    }
+    if (editingId === id) resetDraftForm();
+    setMessage("Draft deleted.");
+    await loadWorkspace();
+  }
+
+  const inputStyle = {
+    display: "block",
+    width: "100%",
+    marginTop: 8,
+    padding: 12,
+    borderRadius: 10,
+    border: "1px solid var(--line)",
+    background: "#080d0a",
+    color: "var(--white)",
+  } as const;
+
+  return (
+    <main className="shell">
+      <header className="top">
+        <a href={authenticated ? "/dashboard" : "/"} className="brand" style={{ color: "inherit", textDecoration: "none" }}>
+          NE<span>X</span>O
+        </a>
+        <div style={{ display: "flex", gap: 10 }}>
+          <a href={authenticated ? "/dashboard" : "/"} className="pill" style={{ textDecoration: "none" }}>
+            ← {authenticated ? "DASHBOARD" : "LOGIN"}
+          </a>
+        </div>
+      </header>
+
+      <section className="hero">
+        <div>
+          <div className="eyebrow">NEXO BUILD STUDIO</div>
+          <h1>Build your next<br />video post.</h1>
+          <p className="muted">Generate a structured content draft, save it to your account, and prepare metadata for Facebook Video, Reel, or Story workflows.</p>
+        </div>
+      </section>
+
+      {error && (
+        <div role="alert" className="panel" style={{ borderColor: "#713d3d", background: "#281616", color: "#ffb8b8", marginBottom: 18 }}>
+          {error}
+        </div>
+      )}
+      {message && (
+        <div role="status" className="panel" style={{ borderColor: "#35523a", marginBottom: 18 }}>
+          {message}
+        </div>
+      )}
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 20 }}>
+        <section className="panel">
+          <div className="eyebrow" style={{ marginBottom: 12 }}>1. CONTENT IDEA GENERATOR</div>
+          <form onSubmit={generate} style={{ display: "grid", gap: 16 }}>
+            <label>
+              What is your video about?
+              <textarea
+                required
+                minLength={3}
+                maxLength={300}
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="Example: 5 tips for small business owners..."
+                rows={4}
+                style={inputStyle}
+              />
+            </label>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+              <label>
+                Format
+                <select value={format} onChange={(e) => setFormat(e.target.value as "VIDEO" | "REEL" | "STORY")} style={inputStyle}>
+                  <option value="VIDEO">Video</option>
+                  <option value="REEL">Reel</option>
+                  <option value="STORY">Story</option>
+                </select>
+              </label>
+              <label>
+                Language
+                <select value={language} onChange={(e) => setLanguage(e.target.value as "en" | "km")} style={inputStyle}>
+                  <option value="en">English</option>
+                  <option value="km">Khmer</option>
+                </select>
+              </label>
+            </div>
+            <button className="button" disabled={aiBusy || topic.trim().length < 3}>
+              {aiBusy ? "Generating draft…" : "Generate content draft ↗"}
+            </button>
+          </form>
+
+          {suggestion && (
+            <div className="section">
+              <div className="eyebrow">
+                {aiMode === "provider" ? "AI MODEL OUTPUT" : "LOCAL TEMPLATE DRAFT"}
+              </div>
+              <pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", lineHeight: 1.7, background: "#080d0a", border: "1px solid var(--line)", padding: 14, borderRadius: 12 }}>
+                {suggestion}
+              </pre>
+              {aiNote && <p className="muted" style={{ fontSize: 12 }}>{aiNote}</p>}
+              <button
+                type="button"
+                className="pill"
+                style={{ background: "transparent", cursor: "pointer" }}
+                onClick={() => navigator.clipboard.writeText(suggestion)}
+              >
+                Copy draft
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="eyebrow" style={{ marginBottom: 12 }}>
+            2. {editingId ? "EDIT SAVED DRAFT" : "SAVE DRAFT TO ACCOUNT"}
+          </div>
+
+          {authenticated === false ? (
+            <div>
+              <p className="muted" style={{ lineHeight: 1.7 }}>
+                Sign in with Facebook to persist drafts to your private workspace and assign them to your connected Pages.
+              </p>
+              <a href="/api/meta/connect" className="button" style={{ display: "inline-block", textDecoration: "none", marginTop: 8 }}>
+                Continue with Facebook
+              </a>
+            </div>
+          ) : pages.length === 0 ? (
+            <div>
+              <p className="muted" style={{ lineHeight: 1.7 }}>
+                You don&apos;t have any connected Facebook Pages yet. Connect a Page before saving drafts.
+              </p>
+              <a href="/api/meta/connect" className="button" style={{ display: "inline-block", textDecoration: "none", marginTop: 8 }}>
+                Connect Facebook Pages
+              </a>
+            </div>
+          ) : (
+            <form onSubmit={saveDraft} style={{ display: "grid", gap: 14 }}>
+              <label>
+                Target Facebook Page
+                <select required value={pageRecordId} onChange={(e) => setPageRecordId(e.target.value)} style={inputStyle}>
+                  {pages.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name} ({p.pageId})</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Draft Title
+                <input
+                  required
+                  minLength={2}
+                  maxLength={140}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Short internal title"
+                  style={inputStyle}
+                />
+              </label>
+              <label>
+                Caption
+                <textarea
+                  maxLength={5000}
+                  rows={5}
+                  value={caption}
+                  onChange={(e) => setCaption(e.target.value)}
+                  placeholder="Write or paste your video caption…"
+                  style={inputStyle}
+                />
+              </label>
+              <label>
+                Watermark text (metadata only — rendering disabled)
+                <input
+                  maxLength={60}
+                  value={watermarkText}
+                  onChange={(e) => setWatermarkText(e.target.value)}
+                  placeholder="@YourBrand"
+                  style={inputStyle}
+                />
+              </label>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                <button className="button" disabled={saveBusy || !pageRecordId || title.trim().length < 2}>
+                  {saveBusy ? "Saving…" : editingId ? "Update draft" : "Save draft"}
+                </button>
+                {editingId && (
+                  <button
+                    type="button"
+                    onClick={resetDraftForm}
+                    className="pill"
+                    style={{ background: "transparent", cursor: "pointer", borderColor: "var(--line)", color: "var(--muted)" }}
+                  >
+                    New draft
+                  </button>
+                )}
+              </div>
+              <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
+                Drafts are never auto-published. Live Video/Reel/Story publishing, video uploads, and watermark transcoding remain disabled until Meta App Review and private storage are configured.
+              </p>
+            </form>
+          )}
+        </section>
+      </div>
+
+      {authenticated && (
+        <section className="section">
+          <h2>Your Saved Drafts ({drafts.length})</h2>
+          {drafts.length === 0 ? (
+            <div className="panel">
+              <p className="muted" style={{ margin: 0 }}>No saved drafts yet.</p>
+            </div>
+          ) : (
+            <div className="tools">
+              {drafts.map((d) => (
+                <div key={d.id} className="panel tool">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span className="pill">{d.format}</span>
+                    <span className="status">{d.status}</span>
+                  </div>
+                  <h3>{d.title}</h3>
+                  <p>
+                    Page: {d.page.name}<br />
+                    Updated: {new Date(d.updatedAt).toLocaleString()}
+                    {d.metaPostId ? <><br />Meta Post ID: {d.metaPostId}</> : null}
+                  </p>
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    <button
+                      type="button"
+                      onClick={() => reopenDraft(d)}
+                      className="pill"
+                      style={{ background: "transparent", cursor: "pointer" }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteDraft(d.id, d.title)}
+                      className="pill"
+                      style={{ background: "transparent", cursor: "pointer", borderColor: "#713d3d", color: "#ffb8b8" }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </main>
+  );
 }
