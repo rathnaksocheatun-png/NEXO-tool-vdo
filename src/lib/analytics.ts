@@ -16,7 +16,7 @@ function sumMetricValue(value: unknown): number {
     return Math.max(0, Number(value));
   }
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    return Object.values(value as Record<string, unknown>).reduce(
+    return Object.values(value as Record<string, unknown>).reduce<number>(
       (sum, item) => sum + sumMetricValue(item),
       0,
     );
@@ -39,7 +39,7 @@ export function normalizePageInsights(data: PageInsightValue[]): DailyPageMetric
 
     for (const point of metric.values) {
       if (point.value === null || point.value === undefined) continue;
-      if (!point.end_time || !/^\d{4}-\d{2}-\d{2}/.test(point.end_time)) continue;
+      if (!point.end_time || !/^\\d{4}-\\d{2}-\\d{2}/.test(point.end_time)) continue;
       const date = point.end_time.slice(0, 10);
       const row = byDate.get(date) ?? { date, views: 0, reach: 0, reactions: 0 };
       row[field] = Math.round(sumMetricValue(point.value));
