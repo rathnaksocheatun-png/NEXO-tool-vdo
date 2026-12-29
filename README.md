@@ -40,3 +40,11 @@ While in **Development Mode**, Standard Access works only for users holding a ro
 ## Deployment
 
 Railway builds from `Dockerfile` and checks `/api/health`. Required production environment variable names (values stored in Railway only): `APP_URL`, `DATABASE_URL`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, `META_TOKEN_ENCRYPTION_KEY`. Optional: `SESSION_SECRET`, `META_GRAPH_API_VERSION`, `META_PUBLISHING_ENABLED`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `WATERMARK_WORKER_URL`.
+
+
+## Meta Webhooks
+
+- Callback URL: `https://nexo-tool.up.railway.app/api/meta/webhook`
+- Configure `META_WEBHOOK_VERIFY_TOKEN` in Railway with a unique random value, then enter the exact same value in Meta Webhooks.
+- The GET handshake validates Meta's verify token and returns the challenge. POST events are accepted only when the `X-Hub-Signature-256` HMAC matches `META_APP_SECRET`.
+- The endpoint currently verifies and acknowledges events with minimal audit metadata; it does not yet trigger publishing or analytics workflows. Subscribe only to Page fields needed by implemented features.
