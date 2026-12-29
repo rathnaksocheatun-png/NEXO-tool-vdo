@@ -1,0 +1,3486 @@
+From d760b59d08927cabc49e0e85f83232af389d9700 Mon Sep 17 00:00:00 2001
+From: Zick Siik <323888996+rathnaksocheatun-png@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 02:39:45 +0000
+Subject: [PATCH] Implement NEXO MVP auth, Meta OAuth hardening, Page
+ management, drafts, AI adapter, data deletion, and security tests
+
+---
+ .env.example                            |  24 ++
+ .github/workflows/ci.yml                |   1 +
+ .gitignore                              |   2 +
+ README.md                               |  62 ++--
+ package.json                            |   1 +
+ src/app/api/account/delete/route.ts     |  59 ++++
+ src/app/api/analytics/route.ts          |  48 +++
+ src/app/api/auth/logout/route.ts        |  29 ++
+ src/app/api/auth/me/route.ts            |  58 ++++
+ src/app/api/drafts/[id]/route.ts        | 126 +++++++
+ src/app/api/drafts/route.ts             |  88 +++++
+ src/app/api/health/route.ts             |  32 +-
+ src/app/api/meta/callback/route.ts      | 221 ++++++++++---
+ src/app/api/meta/connect/route.ts       |  20 +-
+ src/app/api/meta/data-deletion/route.ts |  81 +++++
+ src/app/api/pages/[id]/route.ts         |  36 ++
+ src/app/api/pages/route.ts              |  42 +++
+ src/app/api/phase5/ai-suggest/route.ts  |  75 ++++-
+ src/app/api/publish/route.ts            |  93 ++++++
+ src/app/build/page.tsx                  | 417 +++++++++++++++++++++++-
+ src/app/dashboard/page.tsx              | 325 ++++++++++++++++++
+ src/app/data-deletion/page.tsx          | 139 +++++++-
+ src/app/page.tsx                        | 137 ++++++--
+ src/app/privacy/page.tsx                |  46 ++-
+ src/lib/ai.ts                           | 120 +++++++
+ src/lib/audit.ts                        |  60 ++++
+ src/lib/csrf.ts                         |  37 +++
+ src/lib/meta.ts                         |  94 ++++++
+ src/lib/publishing.ts                   |  65 ++++
+ src/lib/rate-limit.ts                   |  55 ++++
+ src/lib/session-token.ts                | 117 +++++++
+ src/lib/session.ts                      |  47 +++
+ src/lib/storage.ts                      |  28 ++
+ src/lib/validation.ts                   |  87 +++++
+ tests/security.test.ts                  | 158 +++++++++
+ tsconfig.json                           |   4 +-
+ tsconfig.test.json                      |  28 ++
+ 37 files changed, 2945 insertions(+), 117 deletions(-)
+ create mode 100644 src/app/api/account/delete/route.ts
+ create mode 100644 src/app/api/analytics/route.ts
+ create mode 100644 src/app/api/auth/logout/route.ts
+ create mode 100644 src/app/api/auth/me/route.ts
+ create mode 100644 src/app/api/drafts/[id]/route.ts
+ create mode 100644 src/app/api/drafts/route.ts
+ create mode 100644 src/app/api/meta/data-deletion/route.ts
+ create mode 100644 src/app/api/pages/[id]/route.ts
+ create mode 100644 src/app/api/pages/route.ts
+ create mode 100644 src/app/api/publish/route.ts
+ create mode 100644 src/app/dashboard/page.tsx
+ create mode 100644 src/lib/ai.ts
+ create mode 100644 src/lib/audit.ts
+ create mode 100644 src/lib/csrf.ts
+ create mode 100644 src/lib/meta.ts
+ create mode 100644 src/lib/publishing.ts
+ create mode 100644 src/lib/rate-limit.ts
+ create mode 100644 src/lib/session-token.ts
+ create mode 100644 src/lib/session.ts
+ create mode 100644 src/lib/storage.ts
+ create mode 100644 src/lib/validation.ts
+ create mode 100644 tests/security.test.ts
+ create mode 100644 tsconfig.test.json
+
+diff --git a/.env.example b/.env.example
+index 9570bdb..f083ac3 100644
+--- a/.env.example
++++ b/.env.example
+@@ -1,5 +1,29 @@
+ DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/nexo?schema=public"
+ APP_URL="http://localhost:3000"
++
++# Meta OAuth & Graph API (required for Facebook Login & Page discovery)
+ META_APP_ID=""
+ META_APP_SECRET=""
+ META_REDIRECT_URI="http://localhost:3000/api/meta/callback"
++META_TOKEN_ENCRYPTION_KEY=""
++# Optional: defaults to v27.0
++META_GRAPH_API_VERSION="v27.0"
++# Keep false until Meta App Review and storage/worker infrastructure are verified
++META_PUBLISHING_ENABLED="false"
++
++# Optional dedicated session secret (min 32 chars). Falls back to domain-separated key derived from META_TOKEN_ENCRYPTION_KEY.
++SESSION_SECRET=""
++
++# Optional server-side AI provider (OpenAI-compatible). Falls back to clearly labelled local template when unset.
++OPENAI_API_KEY=""
++OPENAI_MODEL="gpt-4o-mini"
++OPENAI_BASE_URL="https://api.openai.com/v1"
++
++# Optional private S3-compatible object storage (required before enabling video uploads)
++S3_BUCKET=""
++S3_REGION=""
++S3_ACCESS_KEY_ID=""
++S3_SECRET_ACCESS_KEY=""
++
++# Optional watermark transcoding worker URL
++WATERMARK_WORKER_URL=""
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 3c36e83..6aad44e 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -17,6 +17,7 @@ jobs:
+       - run: npm install
+       - run: npm run db:generate
+       - run: npm run lint
++      - run: npm test
+       - run: npm run build
+         env:
+           DATABASE_URL: postgresql://ci:ci@localhost:5432/nexo
+diff --git a/.gitignore b/.gitignore
+index aaa8789..845357f 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,5 +1,7 @@
+ node_modules
+ .next
++.test-dist
++tsconfig.tsbuildinfo
+ .env
+ .env.*
+ !.env.example
+diff --git a/README.md b/README.md
+index 6ee4421..73e3ef3 100644
+--- a/README.md
++++ b/README.md
+@@ -1,44 +1,42 @@
+ # NEXO
+ 
+-NEXO is a Next.js application scaffold for a Facebook multi-page video publishing SaaS.
++NEXO is a Next.js App Router + TypeScript + Prisma/PostgreSQL SaaS for managing Facebook multi-Page video publishing workflows.
+ 
+-## Important current status
++## Honest feature status
+ 
+-The GitHub repository was empty when work began in this session. The current code is a new foundation and dashboard preview, **not a continuation of verified Phase 0–4 implementation**. Do not represent it as production-ready or as having completed Phase 5.
++### Implemented & verified in this build
++- **Facebook Login & encrypted sessions**: AES-256-GCM encrypted, HTTP-only, `SameSite=Lax`, `Secure`-in-production session cookies (`nexo_session`) with daily rotation, expiry, DB existence verification, and CSRF-protected sign-out (`POST /api/auth/logout`). Facebook Login is the only supported sign-in method for this MVP.
++- **Meta OAuth & Page management**: Configurable Graph API version (default `v27.0`), timing-safe `state` validation, short-lived to long-lived User token exchange (`fb_exchange_token`), paginated `/me/accounts` discovery, AES-256-GCM encrypted Page access token storage, `/dashboard` Page list showing only the authenticated user's Pages, reconnect flow, and CSRF-protected disconnect (`DELETE /api/pages/[id]`).
++- **Persistent drafts**: Authenticated CRUD API (`/api/drafts`, `/api/drafts/[id]`) and upgraded Build Studio (`/build`) supporting `VIDEO`, `REEL`, and `STORY` draft metadata scoped strictly to the signed-in user and owned Pages. Clients cannot spoof `status: "PUBLISHED"` or `metaPostId`.
++- **AI content suggestions**: Server-side OpenAI-compatible provider adapter (`OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`) with timeout/rate-limit handling, authenticated `AiSuggestion` history persistence, and clearly labelled `local-template` fallback when no provider key is configured.
++- **Security controls**: Same-origin CSRF verification on state-changing routes, sliding-window rate limiting, structured secret-redacted JSON audit logging, strict Zod validation, and automated unit/security tests (`npm test`).
++- **Data deletion**: Executable self-service account deletion (`POST /api/account/delete` on `/data-deletion`) using a Prisma transaction that removes only the authenticated user's records, plus Meta's HMAC-SHA256 `signed_request` Data Deletion callback (`POST /api/meta/data-deletion`).
+ 
+-Implemented in this scaffold:
+-- Next.js App Router + TypeScript dashboard
+-- Prisma/PostgreSQL schema for users, Pages, publishing jobs, analytics snapshots, and AI suggestions
+-- Health endpoint
+-- Meta OAuth authorization redirect starter
+-- Local-template content suggestion endpoint and Build Studio UI
+-- Privacy and data-deletion information page templates
+-- Docker/Railway build configuration and CI workflow
++### Safely disabled / awaiting external setup or Meta approval
++- **Live video publishing & scheduled worker**: `POST /api/publish` verifies auth, ownership, CSRF, and explicit confirmation, then returns `503 approval_required` until `META_PUBLISHING_ENABLED=true`, private object storage is configured, and a background publishing worker is deployed. Reels and Stories publishing remain disabled pending Meta App Review and media pipeline verification.
++- **Video upload & private storage**: Disabled until `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` are configured. Large media files are never stored on the application container filesystem.
++- **Watermark rendering/transcoding**: Disabled until `WATERMARK_WORKER_URL` and object storage are configured.
++- **Automated Meta analytics ingestion**: `GET /api/analytics` returns only real stored `AnalyticsSnapshot` records owned by the user, or honest `no_pages` / `no_data` status. Note Meta's 2026 transition from reach/impressions to media views/viewers in Page Insights.
++- **Legal/operator details**: Replace the contact placeholder in `/privacy` and `/data-deletion` with the verified legal operator details before public App Review submission.
+ 
+-Not yet implemented or verified:
+-- Real user authentication, sessions, authorization, and account recovery
+-- Complete Meta OAuth callback, secure token encryption/storage, Page selection, and token refresh
+-- Actual AI provider integration
+-- Actual analytics ingestion from Meta
+-- Real video upload, scheduled publishing worker, and Facebook Reels/Stories publishing
+-- Video watermark rendering/transcoding pipeline
+-- Executable account/data deletion workflow
+-- End-to-end tests, successful CI run, and a verified live deployment
++## Meta App Review & permissions
+ 
+-## Local setup
++NEXO requests the minimum required permissions for Page discovery and publishing:
++- `pages_show_list`
++- `pages_read_engagement`
++- `pages_manage_posts`
+ 
+-1. Use Node.js 20+ and PostgreSQL.
+-2. Copy .env.example to .env and set DATABASE_URL and APP_URL.
+-3. Run npm install.
+-4. Run npm run db:generate and npm run db:push.
+-5. Run npm run dev.
++While in **Development Mode**, Standard Access works only for users holding a role on the Meta app (Admin, Developer, Tester). To serve external users, complete **Business Verification** and **Meta App Review** for Advanced Access on each permission, and configure the Data Deletion Callback URL to `https://nexo-tool.up.railway.app/api/meta/data-deletion`.
+ 
+-## Meta configuration
++## Local development
+ 
+-Create and configure a Meta developer app first. Set META_APP_ID, META_APP_SECRET, and META_REDIRECT_URI as server-side environment variables. Never commit secrets. Real publishing requires valid Meta authorization, required permissions, Page access tokens, and any applicable Meta App Review/Business Verification.
++1. Node.js 20+ and PostgreSQL.
++2. Copy `.env.example` to `.env` and fill in values (never commit `.env`).
++3. Run `npm install`.
++4. Run `npm run db:generate`.
++5. Run `npm run lint`, `npm test`, and `npm run build`.
++6. Start with `npm run dev`.
+ 
+-## Deploy
++## Deployment
+ 
+-Railway can build from the included Dockerfile and use /api/health as the health check. Configure PostgreSQL and environment variables in Railway before expecting database-backed features to work.
+-
+-The privacy and data-deletion pages are templates; replace operator/contact placeholders and implement the actual deletion workflow before public launch.
++Railway builds from `Dockerfile` and checks `/api/health`. Required production environment variable names (values stored in Railway only): `APP_URL`, `DATABASE_URL`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, `META_TOKEN_ENCRYPTION_KEY`. Optional: `SESSION_SECRET`, `META_GRAPH_API_VERSION`, `META_PUBLISHING_ENABLED`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `WATERMARK_WORKER_URL`.
+diff --git a/package.json b/package.json
+index 4e7fad1..44b6fc5 100644
+--- a/package.json
++++ b/package.json
+@@ -7,6 +7,7 @@
+     "build": "prisma generate && next build",
+     "start": "next start --hostname 0.0.0.0",
+     "lint": "tsc --noEmit",
++    "test": "rm -rf .test-dist && tsc -p tsconfig.test.json && node --test .test-dist/tests/*.test.js && rm -rf .test-dist",
+     "db:generate": "prisma generate",
+     "db:push": "prisma db push"
+   },
+diff --git a/src/app/api/account/delete/route.ts b/src/app/api/account/delete/route.ts
+new file mode 100644
+index 0000000..4f7be97
+--- /dev/null
++++ b/src/app/api/account/delete/route.ts
+@@ -0,0 +1,59 @@
++import { NextRequest, NextResponse } from "next/server";
++import { logAudit } from "@/lib/audit";
++import { verifySameOrigin } from "@/lib/csrf";
++import { prisma } from "@/lib/prisma";
++import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
++import {
++  getAuthenticatedUser,
++  SESSION_COOKIE_NAME,
++  sessionCookieOptions,
++} from "@/lib/session";
++import { deleteAccountSchema } from "@/lib/validation";
++
++export const runtime = "nodejs";
++
++export async function POST(request: NextRequest) {
++  const ip = getClientIp(request);
++  if (!verifySameOrigin(request)) {
++    logAudit("CSRF_REJECTED", { ip, outcome: "denied", meta: { route: "POST /api/account/delete" } });
++    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
++  }
++
++  const user = await getAuthenticatedUser();
++  if (!user) {
++    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
++  }
++
++  const rl = checkRateLimit(`account-delete:${user.id}`, 5, 60_000);
++  if (!rl.allowed) {
++    return NextResponse.json({ error: "Too many requests." }, { status: 429 });
++  }
++
++  const parsed = deleteAccountSchema.safeParse(await request.json().catch(() => null));
++  if (!parsed.success) {
++    return NextResponse.json(
++      { error: 'Type "DELETE MY NEXO ACCOUNT" exactly to confirm permanent deletion.' },
++      { status: 400 },
++    );
++  }
++
++  await prisma.$transaction([
++    prisma.aiSuggestion.deleteMany({ where: { userId: user.id } }),
++    prisma.analyticsSnapshot.deleteMany({ where: { userId: user.id } }),
++    prisma.publishJob.deleteMany({ where: { userId: user.id } }),
++    prisma.facebookPage.deleteMany({ where: { userId: user.id } }),
++    prisma.user.delete({ where: { id: user.id } }),
++  ]);
++
++  logAudit("ACCOUNT_DELETE", { userId: user.id, ip, outcome: "ok" });
++
++  const response = NextResponse.json({
++    ok: true,
++    message: "Your NEXO account, connected Facebook Pages, encrypted tokens, drafts, analytics snapshots, and AI suggestion history have been permanently deleted.",
++  });
++  response.cookies.set(SESSION_COOKIE_NAME, "", {
++    ...sessionCookieOptions(0),
++    maxAge: 0,
++  });
++  return response;
++}
+diff --git a/src/app/api/analytics/route.ts b/src/app/api/analytics/route.ts
+new file mode 100644
+index 0000000..79dc12f
+--- /dev/null
++++ b/src/app/api/analytics/route.ts
+@@ -0,0 +1,48 @@
++import { NextResponse } from "next/server";
++import { prisma } from "@/lib/prisma";
++import { getAuthenticatedUser } from "@/lib/session";
++
++export const runtime = "nodejs";
++
++export async function GET() {
++  const user = await getAuthenticatedUser();
++  if (!user) {
++    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
++  }
++
++  const pages = await prisma.facebookPage.findMany({
++    where: { userId: user.id },
++    select: { pageId: true, name: true },
++  });
++  const ownedPageIds = pages.map((p) => p.pageId);
++
++  if (ownedPageIds.length === 0) {
++    return NextResponse.json({
++      status: "no_pages",
++      snapshots: [],
++      note: "Connect a Facebook Page to view analytics once Insights permissions are verified.",
++    });
++  }
++
++  const snapshots = await prisma.analyticsSnapshot.findMany({
++    where: {
++      userId: user.id,
++      pageId: { in: ownedPageIds },
++    },
++    orderBy: { date: "desc" },
++    take: 90,
++  });
++
++  if (snapshots.length === 0) {
++    return NextResponse.json({
++      status: "no_data",
++      snapshots: [],
++      note: "No analytics snapshots recorded yet. Automated Meta Insights ingestion requires read_insights / pages_read_engagement approval (and note Meta's 2026 move from reach/impressions to media views/viewers).",
++    });
++  }
++
++  return NextResponse.json({
++    status: "ok",
++    snapshots,
++  });
++}
+diff --git a/src/app/api/auth/logout/route.ts b/src/app/api/auth/logout/route.ts
+new file mode 100644
+index 0000000..b030310
+--- /dev/null
++++ b/src/app/api/auth/logout/route.ts
+@@ -0,0 +1,29 @@
++import { NextRequest, NextResponse } from "next/server";
++import { logAudit } from "@/lib/audit";
++import { verifySameOrigin } from "@/lib/csrf";
++import { getClientIp } from "@/lib/rate-limit";
++import {
++  getAuthenticatedUser,
++  SESSION_COOKIE_NAME,
++  sessionCookieOptions,
++} from "@/lib/session";
++
++export const runtime = "nodejs";
++
++export async function POST(request: NextRequest) {
++  const ip = getClientIp(request);
++  if (!verifySameOrigin(request)) {
++    logAudit("CSRF_REJECTED", { ip, outcome: "denied", meta: { route: "/api/auth/logout" } });
++    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
++  }
++
++  const user = await getAuthenticatedUser();
++  logAudit("AUTH_LOGOUT", { userId: user?.id ?? null, ip, outcome: "ok" });
++
++  const response = NextResponse.json({ ok: true });
++  response.cookies.set(SESSION_COOKIE_NAME, "", {
++    ...sessionCookieOptions(0),
++    maxAge: 0,
++  });
++  return response;
++}
+diff --git a/src/app/api/auth/me/route.ts b/src/app/api/auth/me/route.ts
+new file mode 100644
+index 0000000..5bea2ad
+--- /dev/null
++++ b/src/app/api/auth/me/route.ts
+@@ -0,0 +1,58 @@
++import { NextResponse } from "next/server";
++import { cookies } from "next/headers";
++import { prisma } from "@/lib/prisma";
++import {
++  createSessionToken,
++  SESSION_COOKIE_NAME,
++  sessionCookieOptions,
++  shouldRotateSession,
++  verifySessionToken,
++} from "@/lib/session";
++
++export const runtime = "nodejs";
++
++export async function GET() {
++  const cookieStore = await cookies();
++  const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
++  const payload = verifySessionToken(raw);
++  if (!payload) {
++    return NextResponse.json({ authenticated: false, user: null }, { status: 401 });
++  }
++
++  const user = await prisma.user.findUnique({
++    where: { id: payload.uid },
++    select: {
++      id: true,
++      metaUserId: true,
++      name: true,
++      email: true,
++      createdAt: true,
++      _count: { select: { pages: true, jobs: true, snapshots: true } },
++    },
++  });
++
++  if (!user) {
++    const res = NextResponse.json({ authenticated: false, user: null }, { status: 401 });
++    res.cookies.delete(SESSION_COOKIE_NAME);
++    return res;
++  }
++
++  const response = NextResponse.json({
++    authenticated: true,
++    user: {
++      id: user.id,
++      metaUserId: user.metaUserId,
++      name: user.name,
++      email: user.email,
++      createdAt: user.createdAt,
++      counts: user._count,
++    },
++  });
++
++  if (shouldRotateSession(payload)) {
++    const { token } = createSessionToken(user);
++    response.cookies.set(SESSION_COOKIE_NAME, token, sessionCookieOptions());
++  }
++
++  return response;
++}
+diff --git a/src/app/api/drafts/[id]/route.ts b/src/app/api/drafts/[id]/route.ts
+new file mode 100644
+index 0000000..329edac
+--- /dev/null
++++ b/src/app/api/drafts/[id]/route.ts
+@@ -0,0 +1,126 @@
++import { NextRequest, NextResponse } from "next/server";
++import { logAudit } from "@/lib/audit";
++import { verifySameOrigin } from "@/lib/csrf";
++import { prisma } from "@/lib/prisma";
++import { getClientIp } from "@/lib/rate-limit";
++import { getAuthenticatedUser } from "@/lib/session";
++import { updateDraftSchema } from "@/lib/validation";
++
++export const runtime = "nodejs";
++
++export async function GET(
++  _request: NextRequest,
++  context: { params: Promise<{ id: string }> },
++) {
++  const user = await getAuthenticatedUser();
++  if (!user) {
++    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
++  }
++
++  const { id } = await context.params;
++  const draft = await prisma.publishJob.findFirst({
++    where: { id, userId: user.id },
++    include: { page: { select: { id: true, pageId: true, name: true } } },
++  });
++  if (!draft) {
++    return NextResponse.json({ error: "Draft not found." }, { status: 404 });
++  }
++
++  return NextResponse.json({ draft });
++}
++
++export async function PATCH(
++  request: NextRequest,
++  context: { params: Promise<{ id: string }> },
++) {
++  const ip = getClientIp(request);
++  if (!verifySameOrigin(request)) {
++    logAudit("CSRF_REJECTED", { ip, outcome: "denied", meta: { route: "PATCH /api/drafts/[id]" } });
++    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
++  }
++
++  const user = await getAuthenticatedUser();
++  if (!user) {
++    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
++  }
++
++  const { id } = await context.params;
++  const existing = await prisma.publishJob.findFirst({
++    where: { id, userId: user.id },
++    select: { id: true, status: true },
++  });
++  if (!existing) {
++    return NextResponse.json({ error: "Draft not found." }, { status: 404 });
++  }
++  if (existing.status === "PUBLISHED") {
++    return NextResponse.json({ error: "Published posts cannot be edited here." }, { status: 409 });
++  }
++
++  const parsed = updateDraftSchema.safeParse(await request.json().catch(() => null));
++  if (!parsed.success) {
++    return NextResponse.json(
++      { error: parsed.error.issues[0]?.message || "Invalid update payload." },
++      { status: 400 },
++    );
++  }
++
++  if (parsed.data.pageRecordId) {
++    const ownedPage = await prisma.facebookPage.findFirst({
++      where: { id: parsed.data.pageRecordId, userId: user.id },
++      select: { id: true },
++    });
++    if (!ownedPage) {
++      return NextResponse.json({ error: "Selected Facebook Page not found." }, { status: 404 });
++    }
++  }
++
++  const draft = await prisma.publishJob.update({
++    where: { id: existing.id },
++    data: {
++      pageRecordId: parsed.data.pageRecordId,
++      title: parsed.data.title,
++      caption: parsed.data.caption,
++      format: parsed.data.format,
++      mediaUrl: parsed.data.mediaUrl,
++      watermarkText: parsed.data.watermarkText,
++      scheduledAt:
++        parsed.data.scheduledAt === undefined
++          ? undefined
++          : parsed.data.scheduledAt === null
++            ? null
++            : new Date(parsed.data.scheduledAt),
++    },
++    include: { page: { select: { id: true, pageId: true, name: true } } },
++  });
++
++  logAudit("DRAFT_UPDATE", { userId: user.id, ip, outcome: "ok", meta: { draftId: draft.id } });
++  return NextResponse.json({ draft });
++}
++
++export async function DELETE(
++  request: NextRequest,
++  context: { params: Promise<{ id: string }> },
++) {
++  const ip = getClientIp(request);
++  if (!verifySameOrigin(request)) {
++    logAudit("CSRF_REJECTED", { ip, outcome: "denied", meta: { route: "DELETE /api/drafts/[id]" } });
++    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
++  }
++
++  const user = await getAuthenticatedUser();
++  if (!user) {
++    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
++  }
++
++  const { id } = await context.params;
++  const deleted = await prisma.publishJob.deleteMany({
++    where: { id, userId: user.id },
++  });
++
++  if (deleted.count === 0) {
++    return NextResponse.json({ error: "Draft not found." }, { status: 404 });
++  }
++
++  logAudit("DRAFT_DELETE", { userId: user.id, ip, outcome: "ok", meta: { draftId: id } });
++  return NextResponse.json({ ok: true });
++}
+diff --git a/src/app/api/drafts/route.ts b/src/app/api/drafts/route.ts
+new file mode 100644
+index 0000000..666a3c3
+--- /dev/null
++++ b/src/app/api/drafts/route.ts
+@@ -0,0 +1,88 @@
++import { NextRequest, NextResponse } from "next/server";
++import { logAudit } from "@/lib/audit";
++import { verifySameOrigin } from "@/lib/csrf";
++import { prisma } from "@/lib/prisma";
++import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
++import { getAuthenticatedUser } from "@/lib/session";
++import { createDraftSchema } from "@/lib/validation";
++
++export const runtime = "nodejs";
++
++export async function GET() {
++  const user = await getAuthenticatedUser();
++  if (!user) {
++    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
++  }
++
++  const drafts = await prisma.publishJob.findMany({
++    where: { userId: user.id },
++    orderBy: { updatedAt: "desc" },
++    take: 100,
++    include: {
++      page: {
++        select: { id: true, pageId: true, name: true },
++      },
++    },
++  });
++
++  return NextResponse.json({ drafts });
++}
++
++export async function POST(request: NextRequest) {
++  const ip = getClientIp(request);
++  if (!verifySameOrigin(request)) {
++    logAudit("CSRF_REJECTED", { ip, outcome: "denied", meta: { route: "POST /api/drafts" } });
++    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
++  }
++
++  const user = await getAuthenticatedUser();
++  if (!user) {
++    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
++  }
++
++  const rl = checkRateLimit(`drafts-create:${user.id}`, 40, 60_000);
++  if (!rl.allowed) {
++    logAudit("RATE_LIMIT_HIT", { userId: user.id, ip, outcome: "denied", meta: { route: "POST /api/drafts" } });
++    return NextResponse.json({ error: "Too many requests. Please slow down." }, { status: 429 });
++  }
++
++  const parsed = createDraftSchema.safeParse(await request.json().catch(() => null));
++  if (!parsed.success) {
++    return NextResponse.json(
++      { error: parsed.error.issues[0]?.message || "Invalid draft payload." },
++      { status: 400 },
++    );
++  }
++
++  // Enforce ownership: the target Facebook Page must belong to the authenticated user
++  const page = await prisma.facebookPage.findFirst({
++    where: { id: parsed.data.pageRecordId, userId: user.id },
++    select: { id: true, name: true, pageId: true },
++  });
++  if (!page) {
++    return NextResponse.json({ error: "Selected Facebook Page not found." }, { status: 404 });
++  }
++
++  const draft = await prisma.publishJob.create({
++    data: {
++      userId: user.id,
++      pageRecordId: page.id,
++      title: parsed.data.title,
++      caption: parsed.data.caption,
++      format: parsed.data.format,
++      mediaUrl: parsed.data.mediaUrl ?? null,
++      watermarkText: parsed.data.watermarkText ?? null,
++      scheduledAt: parsed.data.scheduledAt ? new Date(parsed.data.scheduledAt) : null,
++      // Always force DRAFT server-side; never trust client-supplied status or metaPostId
++      status: "DRAFT",
++      metaPostId: null,
++      publishedAt: null,
++    },
++    include: {
++      page: { select: { id: true, pageId: true, name: true } },
++    },
++  });
++
++  logAudit("DRAFT_CREATE", { userId: user.id, ip, outcome: "ok", meta: { draftId: draft.id, format: draft.format } });
++  return NextResponse.json({ draft }, { status: 201 });
++}
+diff --git a/src/app/api/health/route.ts b/src/app/api/health/route.ts
+index 60bbd85..f837b6d 100644
+--- a/src/app/api/health/route.ts
++++ b/src/app/api/health/route.ts
+@@ -1,2 +1,32 @@
+ import { NextResponse } from "next/server";
+-export async function GET(){return NextResponse.json({ok:true,app:"NEXO",databaseConfigured:Boolean(process.env.DATABASE_URL),metaConfigured:Boolean(process.env.META_APP_ID&&process.env.META_APP_SECRET&&process.env.META_REDIRECT_URI),publishingEnabled:false,notice:"Publishing remains disabled until Meta OAuth and permissions are verified."});}
++import { isAiProviderConfigured } from "@/lib/ai";
++import { getMetaGraphApiVersion, isMetaOAuthConfigured, isMetaPublishingEnabled } from "@/lib/meta";
++import { getPublishingCapabilities } from "@/lib/publishing";
++import { isSessionConfigured } from "@/lib/session";
++import { getStorageStatus } from "@/lib/storage";
++
++export const runtime = "nodejs";
++
++export async function GET() {
++  const publishingEnabled = isMetaPublishingEnabled();
++  const storage = getStorageStatus();
++  const aiProviderConfigured = isAiProviderConfigured();
++
++  return NextResponse.json({
++    ok: true,
++    app: "NEXO",
++    databaseConfigured: Boolean(process.env.DATABASE_URL),
++    metaConfigured: isMetaOAuthConfigured(),
++    metaGraphApiVersion: getMetaGraphApiVersion(),
++    sessionConfigured: isSessionConfigured(),
++    aiProviderConfigured,
++    aiMode: aiProviderConfigured ? "provider" : "local-template",
++    storageConfigured: storage.configured,
++    watermarkWorkerConfigured: storage.watermarkWorkerConfigured,
++    publishingEnabled,
++    publishingCapabilities: getPublishingCapabilities(publishingEnabled),
++    notice: publishingEnabled
++      ? "Publishing flag is enabled. Individual formats still depend on Meta permissions and storage configuration."
++      : "Publishing remains disabled until Meta OAuth, permissions, App Review, and storage are verified.",
++  });
++}
+diff --git a/src/app/api/meta/callback/route.ts b/src/app/api/meta/callback/route.ts
+index 1a054ec..35a0c8d 100644
+--- a/src/app/api/meta/callback/route.ts
++++ b/src/app/api/meta/callback/route.ts
+@@ -1,98 +1,227 @@
+ import { NextRequest, NextResponse } from "next/server";
++import { logAudit } from "@/lib/audit";
++import {
++  getMetaGraphBaseUrl,
++  isMetaOAuthConfigured,
++  redactMetaError,
++  verifyOAuthState,
++} from "@/lib/meta";
+ import { prisma } from "@/lib/prisma";
++import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
++import {
++  createSessionToken,
++  SESSION_COOKIE_NAME,
++  sessionCookieOptions,
++} from "@/lib/session";
+ import { encryptMetaToken } from "@/lib/token-crypto";
+ 
+ export const runtime = "nodejs";
+ 
+ type MetaProfile = { id: string; name?: string; email?: string };
+-type MetaPage = { id: string; name: string; access_token: string };
++type MetaPage = { id: string; name: string; access_token?: string };
++type MetaPagesResponse = { data?: MetaPage[]; paging?: { next?: string } };
++type MetaTokenResponse = { access_token: string; expires_in?: number };
+ 
+ async function graph<T>(url: URL): Promise<T> {
+   const response = await fetch(url, { cache: "no-store" });
+-  const body = await response.json();
++  const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+   if (!response.ok || body.error) {
+-    throw new Error(body.error?.message || "Meta Graph API request failed");
++    throw new Error(redactMetaError(body.error?.message || "Meta Graph API request failed"));
+   }
+   return body as T;
+ }
+ 
++async function fetchAllPages(initialUrl: URL): Promise<{ pages: MetaPage[]; truncated: boolean }> {
++  const collected: MetaPage[] = [];
++  let nextUrl: URL | null = initialUrl;
++  let pageFetches = 0;
++  const maxFetches = 5;
++
++  while (nextUrl && pageFetches < maxFetches) {
++    const result: MetaPagesResponse = await graph<MetaPagesResponse>(nextUrl);
++    if (Array.isArray(result.data)) {
++      collected.push(...result.data);
++    }
++    pageFetches += 1;
++    if (result.paging?.next) {
++      try {
++        const candidate: URL = new URL(result.paging.next);
++        nextUrl = candidate.hostname === "graph.facebook.com" ? candidate : null;
++      } catch {
++        nextUrl = null;
++      }
++    } else {
++      nextUrl = null;
++    }
++  }
++
++  return { pages: collected, truncated: Boolean(nextUrl) };
++}
++
+ export async function GET(request: NextRequest) {
++  const ip = getClientIp(request);
+   const base = process.env.APP_URL || request.nextUrl.origin;
+-  const redirect = (status: string, detail?: string) => {
+-    const url = new URL("/", base);
+-    url.searchParams.set("facebook", status);
+-    if (detail) url.searchParams.set("reason", detail.slice(0, 180));
++
++  const redirect = (path: string, params: Record<string, string>) => {
++    const url = new URL(path, base);
++    for (const [k, v] of Object.entries(params)) {
++      url.searchParams.set(k, v.slice(0, 180));
++    }
+     const response = NextResponse.redirect(url);
+-    response.cookies.delete("nexo_meta_oauth_state");
++    response.cookies.delete({ name: "nexo_meta_oauth_state", path: "/api/meta/callback" });
+     return response;
+   };
+ 
++  const rl = checkRateLimit(`oauth-callback:${ip}`, 20, 60_000);
++  if (!rl.allowed) {
++    logAudit("RATE_LIMIT_HIT", { ip, outcome: "denied", meta: { route: "/api/meta/callback" } });
++    return redirect("/", { facebook: "error", reason: "Too many OAuth attempts. Please wait a minute." });
++  }
++
+   const code = request.nextUrl.searchParams.get("code");
+   const state = request.nextUrl.searchParams.get("state");
+   const expectedState = request.cookies.get("nexo_meta_oauth_state")?.value;
+-  if (!state || !expectedState || state !== expectedState) return redirect("error", "OAuth state validation failed");
+-  if (request.nextUrl.searchParams.has("error")) return redirect("cancelled");
+-  if (!code) return redirect("error", "Meta did not return an authorization code");
++
++  if (!verifyOAuthState(state, expectedState)) {
++    logAudit("OAUTH_CALLBACK_ERR", { ip, outcome: "denied", meta: { reason: "invalid_state" } });
++    return redirect("/", { facebook: "error", reason: "OAuth state validation failed. Please try again." });
++  }
++
++  if (request.nextUrl.searchParams.has("error")) {
++    const errorCode = request.nextUrl.searchParams.get("error_reason") || "cancelled";
++    logAudit("OAUTH_CALLBACK_ERR", { ip, outcome: "denied", meta: { reason: errorCode } });
++    return redirect("/", { facebook: "cancelled" });
++  }
++
++  if (!code) {
++    logAudit("OAUTH_CALLBACK_ERR", { ip, outcome: "error", meta: { reason: "missing_code" } });
++    return redirect("/", { facebook: "error", reason: "Meta did not return an authorization code." });
++  }
+ 
+   const appId = process.env.META_APP_ID;
+   const appSecret = process.env.META_APP_SECRET;
+   const redirectUri = process.env.META_REDIRECT_URI;
+-  if (!appId || !appSecret || !redirectUri || !process.env.META_TOKEN_ENCRYPTION_KEY) {
+-    return redirect("error", "Server OAuth or token-encryption settings are incomplete");
++  if (!isMetaOAuthConfigured() || !appId || !appSecret || !redirectUri) {
++    logAudit("OAUTH_CALLBACK_ERR", { ip, outcome: "error", meta: { reason: "incomplete_config" } });
++    return redirect("/", { facebook: "error", reason: "Server OAuth or token-encryption settings are incomplete." });
+   }
+ 
++  const graphBase = getMetaGraphBaseUrl();
++
+   try {
+-    const tokenUrl = new URL("https://graph.facebook.com/v23.0/oauth/access_token");
++    // 1. Exchange authorization code for short-lived User access token
++    const tokenUrl = new URL(`${graphBase}/oauth/access_token`);
+     tokenUrl.search = new URLSearchParams({
+       client_id: appId,
+       client_secret: appSecret,
+       redirect_uri: redirectUri,
+       code,
+     }).toString();
+-    const token = await graph<{ access_token: string }>(tokenUrl);
++    const shortLived = await graph<MetaTokenResponse>(tokenUrl);
+ 
+-    const profileUrl = new URL("https://graph.facebook.com/v23.0/me");
++    // 2. Attempt exchange for a long-lived User access token (so returned Page tokens don't expire)
++    let userAccessToken = shortLived.access_token;
++    let tokenMode: "long-lived" | "short-lived" = "short-lived";
++    try {
++      const longLivedUrl = new URL(`${graphBase}/oauth/access_token`);
++      longLivedUrl.search = new URLSearchParams({
++        grant_type: "fb_exchange_token",
++        client_id: appId,
++        client_secret: appSecret,
++        fb_exchange_token: shortLived.access_token,
++      }).toString();
++      const longLived = await graph<MetaTokenResponse>(longLivedUrl);
++      if (longLived.access_token) {
++        userAccessToken = longLived.access_token;
++        tokenMode = "long-lived";
++      }
++    } catch {
++      // Fallback safely to short-lived token if Meta rejects the exchange
++      tokenMode = "short-lived";
++    }
++
++    // 3. Fetch basic Meta profile identity
++    const profileUrl = new URL(`${graphBase}/me`);
+     profileUrl.search = new URLSearchParams({
+       fields: "id,name,email",
+-      access_token: token.access_token,
++      access_token: userAccessToken,
+     }).toString();
+     const profile = await graph<MetaProfile>(profileUrl);
+ 
+-    const pagesUrl = new URL("https://graph.facebook.com/v23.0/me/accounts");
+-    pagesUrl.search = new URLSearchParams({
+-      fields: "id,name,access_token",
+-      limit: "100",
+-      access_token: token.access_token,
+-    }).toString();
+-    const pages = await graph<{ data: MetaPage[] }>(pagesUrl);
+-
++    // 4. Upsert authenticated user record
+     const user = await prisma.user.upsert({
+       where: { metaUserId: profile.id },
+-      create: { metaUserId: profile.id, email: profile.email || null, name: profile.name || "Facebook user" },
+-      update: { email: profile.email || undefined, name: profile.name || undefined },
++      create: {
++        metaUserId: profile.id,
++        email: profile.email || null,
++        name: profile.name || "Facebook user",
++      },
++      update: {
++        email: profile.email || undefined,
++        name: profile.name || undefined,
++      },
+     });
+ 
+-    for (const page of pages.data || []) {
+-      if (!page.id || !page.access_token) continue;
+-      await prisma.facebookPage.upsert({
+-        where: { userId_pageId: { userId: user.id, pageId: page.id } },
+-        create: {
+-          userId: user.id,
+-          pageId: page.id,
+-          name: page.name || "Facebook Page",
+-          accessTokenEnc: encryptMetaToken(page.access_token),
+-        },
+-        update: {
+-          userId: user.id,
+-          name: page.name || "Facebook Page",
+-          accessTokenEnc: encryptMetaToken(page.access_token),
+-        },
+-      });
++    // 5. Fetch Pages authorized for this user (handle zero Pages or partial failures cleanly)
++    let savedPages = 0;
++    let pagesWarning: string | undefined;
++    try {
++      const pagesUrl = new URL(`${graphBase}/me/accounts`);
++      pagesUrl.search = new URLSearchParams({
++        fields: "id,name,access_token",
++        limit: "100",
++        access_token: userAccessToken,
++      }).toString();
++      const { pages, truncated } = await fetchAllPages(pagesUrl);
++
++      for (const page of pages) {
++        if (!page.id || !page.access_token) continue;
++        await prisma.facebookPage.upsert({
++          where: { userId_pageId: { userId: user.id, pageId: page.id } },
++          create: {
++            userId: user.id,
++            pageId: page.id,
++            name: page.name || "Facebook Page",
++            accessTokenEnc: encryptMetaToken(page.access_token),
++          },
++          update: {
++            name: page.name || "Facebook Page",
++            accessTokenEnc: encryptMetaToken(page.access_token),
++          },
++        });
++        savedPages += 1;
++      }
++
++      if (savedPages === 0) {
++        pagesWarning = "no_pages";
++      } else if (truncated) {
++        pagesWarning = "partial_pages";
++      }
++    } catch {
++      pagesWarning = "pages_fetch_failed";
+     }
+ 
+-    return redirect("connected");
++    // 6. Issue encrypted HTTP-only session cookie
++    const { token: sessionToken } = createSessionToken(user);
++    logAudit("AUTH_LOGIN", {
++      userId: user.id,
++      ip,
++      outcome: "ok",
++      meta: { tokenMode, savedPages, pagesWarning: pagesWarning ?? null },
++    });
++
++    const targetUrl = new URL("/dashboard", base);
++    targetUrl.searchParams.set("facebook", "connected");
++    targetUrl.searchParams.set("pages", String(savedPages));
++    if (pagesWarning) targetUrl.searchParams.set("warning", pagesWarning);
++
++    const response = NextResponse.redirect(targetUrl);
++    response.cookies.delete({ name: "nexo_meta_oauth_state", path: "/api/meta/callback" });
++    response.cookies.set(SESSION_COOKIE_NAME, sessionToken, sessionCookieOptions());
++    return response;
+   } catch (error) {
+-    const message = error instanceof Error ? error.message : "Facebook connection failed";
+-    return redirect("error", message);
++    const message = error instanceof Error ? redactMetaError(error.message) : "Facebook connection failed";
++    logAudit("OAUTH_CALLBACK_ERR", { ip, outcome: "error", meta: { reason: message } });
++    return redirect("/", { facebook: "error", reason: message });
+   }
+ }
+diff --git a/src/app/api/meta/connect/route.ts b/src/app/api/meta/connect/route.ts
+index f3cda1b..15bfb24 100644
+--- a/src/app/api/meta/connect/route.ts
++++ b/src/app/api/meta/connect/route.ts
+@@ -1,22 +1,34 @@
+ import { randomBytes } from "node:crypto";
+ import { NextRequest, NextResponse } from "next/server";
++import { logAudit } from "@/lib/audit";
++import { getMetaOAuthDialogUrl, isMetaOAuthConfigured, REQUIRED_META_SCOPES } from "@/lib/meta";
++import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+ 
+ export const runtime = "nodejs";
+ 
+ export async function GET(request: NextRequest) {
++  const ip = getClientIp(request);
++  const rl = checkRateLimit(`oauth-connect:${ip}`, 20, 60_000);
++  if (!rl.allowed) {
++    logAudit("RATE_LIMIT_HIT", { ip, outcome: "denied", meta: { route: "/api/meta/connect" } });
++    return NextResponse.json({ error: "Too many connection attempts. Please wait a minute." }, { status: 429 });
++  }
++
+   const appId = process.env.META_APP_ID;
+   const redirectUri = process.env.META_REDIRECT_URI;
+-  if (!appId || !redirectUri) {
+-    return NextResponse.json({ error: "Meta OAuth is not configured." }, { status: 503 });
++  if (!isMetaOAuthConfigured() || !appId || !redirectUri) {
++    return NextResponse.json({ error: "Meta OAuth is not configured on the server." }, { status: 503 });
+   }
+ 
+   const state = randomBytes(32).toString("hex");
+-  const target = new URL("https://www.facebook.com/v23.0/dialog/oauth");
++  const target = new URL(getMetaOAuthDialogUrl());
+   target.searchParams.set("client_id", appId);
+   target.searchParams.set("redirect_uri", redirectUri);
+   target.searchParams.set("response_type", "code");
+   target.searchParams.set("state", state);
+-  target.searchParams.set("scope", "pages_show_list,pages_read_engagement,pages_manage_posts");
++  target.searchParams.set("scope", REQUIRED_META_SCOPES.join(","));
++
++  logAudit("OAUTH_START", { ip, outcome: "ok" });
+ 
+   const response = NextResponse.redirect(target);
+   response.cookies.set("nexo_meta_oauth_state", state, {
+diff --git a/src/app/api/meta/data-deletion/route.ts b/src/app/api/meta/data-deletion/route.ts
+new file mode 100644
+index 0000000..729f77d
+--- /dev/null
++++ b/src/app/api/meta/data-deletion/route.ts
+@@ -0,0 +1,81 @@
++import { createHash } from "node:crypto";
++import { NextRequest, NextResponse } from "next/server";
++import { logAudit } from "@/lib/audit";
++import { verifyMetaSignedRequest } from "@/lib/meta";
++import { prisma } from "@/lib/prisma";
++import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
++
++export const runtime = "nodejs";
++
++/**
++ * Meta Platform Data Deletion Request Callback.
++ * Verifies Meta's HMAC-SHA256 `signed_request`, deletes matching user data,
++ * and responds with `{ url, confirmation_code }` per Meta's specification.
++ */
++export async function POST(request: NextRequest) {
++  const ip = getClientIp(request);
++  const rl = checkRateLimit(`meta-data-deletion:${ip}`, 30, 60_000);
++  if (!rl.allowed) {
++    return NextResponse.json({ error: "Too many requests." }, { status: 429 });
++  }
++
++  const appSecret = process.env.META_APP_SECRET;
++  if (!appSecret) {
++    return NextResponse.json({ error: "Meta app secret is not configured." }, { status: 503 });
++  }
++
++  let signedRequest: string | null = null;
++  const contentType = request.headers.get("content-type") || "";
++  if (contentType.includes("application/x-www-form-urlencoded") || contentType.includes("multipart/form-data")) {
++    const form = await request.formData().catch(() => null);
++    const val = form?.get("signed_request");
++    signedRequest = typeof val === "string" ? val : null;
++  } else {
++    const body = (await request.json().catch(() => null)) as { signed_request?: unknown } | null;
++    signedRequest = typeof body?.signed_request === "string" ? body.signed_request : null;
++  }
++
++  const payload = signedRequest ? verifyMetaSignedRequest(signedRequest, appSecret) : null;
++  if (!payload || !payload.user_id) {
++    logAudit("META_DATA_DELETION_CALLBACK", { ip, outcome: "denied", meta: { reason: "invalid_signed_request" } });
++    return NextResponse.json({ error: "Invalid signed_request." }, { status: 400 });
++  }
++
++  const metaUserId = String(payload.user_id);
++  const confirmationCode = createHash("sha256")
++    .update(`nexo-del:${metaUserId}:${Date.now()}`)
++    .digest("hex")
++    .slice(0, 16)
++    .toUpperCase();
++
++  const existing = await prisma.user.findUnique({
++    where: { metaUserId },
++    select: { id: true },
++  });
++
++  if (existing) {
++    await prisma.$transaction([
++      prisma.aiSuggestion.deleteMany({ where: { userId: existing.id } }),
++      prisma.analyticsSnapshot.deleteMany({ where: { userId: existing.id } }),
++      prisma.publishJob.deleteMany({ where: { userId: existing.id } }),
++      prisma.facebookPage.deleteMany({ where: { userId: existing.id } }),
++      prisma.user.delete({ where: { id: existing.id } }),
++    ]);
++  }
++
++  logAudit("META_DATA_DELETION_CALLBACK", {
++    userId: existing?.id ?? null,
++    ip,
++    outcome: "ok",
++    meta: { confirmationCode, userFound: Boolean(existing) },
++  });
++
++  const base = process.env.APP_URL || request.nextUrl.origin;
++  const statusUrl = new URL("/data-deletion", base);
++  statusUrl.searchParams.set("code", confirmationCode);
++
++  return NextResponse.json({
++    url: statusUrl.toString(),
++    confirmation_code: confirmationCode,
++  });
++}
+diff --git a/src/app/api/pages/[id]/route.ts b/src/app/api/pages/[id]/route.ts
+new file mode 100644
+index 0000000..79158cb
+--- /dev/null
++++ b/src/app/api/pages/[id]/route.ts
+@@ -0,0 +1,36 @@
++import { NextRequest, NextResponse } from "next/server";
++import { logAudit } from "@/lib/audit";
++import { verifySameOrigin } from "@/lib/csrf";
++import { prisma } from "@/lib/prisma";
++import { getClientIp } from "@/lib/rate-limit";
++import { getAuthenticatedUser } from "@/lib/session";
++
++export const runtime = "nodejs";
++
++export async function DELETE(
++  request: NextRequest,
++  context: { params: Promise<{ id: string }> },
++) {
++  const ip = getClientIp(request);
++  if (!verifySameOrigin(request)) {
++    logAudit("CSRF_REJECTED", { ip, outcome: "denied", meta: { route: "DELETE /api/pages/[id]" } });
++    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
++  }
++
++  const user = await getAuthenticatedUser();
++  if (!user) {
++    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
++  }
++
++  const { id } = await context.params;
++  const deleted = await prisma.facebookPage.deleteMany({
++    where: { id, userId: user.id },
++  });
++
++  if (deleted.count === 0) {
++    return NextResponse.json({ error: "Page not found." }, { status: 404 });
++  }
++
++  logAudit("PAGE_DISCONNECT", { userId: user.id, ip, outcome: "ok", meta: { pageRecordId: id } });
++  return NextResponse.json({ ok: true });
++}
+diff --git a/src/app/api/pages/route.ts b/src/app/api/pages/route.ts
+new file mode 100644
+index 0000000..3bb19f2
+--- /dev/null
++++ b/src/app/api/pages/route.ts
+@@ -0,0 +1,42 @@
++import { NextResponse } from "next/server";
++import { prisma } from "@/lib/prisma";
++import { getAuthenticatedUser } from "@/lib/session";
++
++export const runtime = "nodejs";
++
++export async function GET() {
++  const user = await getAuthenticatedUser();
++  if (!user) {
++    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
++  }
++
++  const pages = await prisma.facebookPage.findMany({
++    where: { userId: user.id },
++    orderBy: { createdAt: "desc" },
++    select: {
++      id: true,
++      pageId: true,
++      name: true,
++      tokenExpiresAt: true,
++      accessTokenEnc: true,
++      createdAt: true,
++      _count: { select: { jobs: true } },
++    },
++  });
++
++  // Never return encrypted or plaintext tokens to the browser
++  const safePages = pages.map((page) => ({
++    id: page.id,
++    pageId: page.pageId,
++    name: page.name,
++    hasToken: Boolean(page.accessTokenEnc),
++    tokenExpiresAt: page.tokenExpiresAt,
++    createdAt: page.createdAt,
++    draftCount: page._count.jobs,
++  }));
++
++  return NextResponse.json({
++    pages: safePages,
++    status: safePages.length === 0 ? "no_pages" : "connected",
++  });
++}
+diff --git a/src/app/api/phase5/ai-suggest/route.ts b/src/app/api/phase5/ai-suggest/route.ts
+index 495d3fe..54ce35a 100644
+--- a/src/app/api/phase5/ai-suggest/route.ts
++++ b/src/app/api/phase5/ai-suggest/route.ts
+@@ -1,4 +1,71 @@
+-import { NextRequest,NextResponse } from "next/server";
+-import { z } from "zod";
+-const input=z.object({topic:z.string().min(3).max(300),format:z.enum(["VIDEO","REEL","STORY"]).default("VIDEO"),language:z.enum(["en","km"]).default("en")});
+-export async function POST(req:NextRequest){const parsed=input.safeParse(await req.json().catch(()=>null));if(!parsed.success)return NextResponse.json({error:"Provide a topic (3–300 characters), format, and language."},{status:400});const {topic,format,language}=parsed.data;const result=language==="km"?`គំនិតមាតិកា ${format}: ${topic}\nHook: ចាប់ផ្ដើមដោយសំណួរដែលទាក់ទាញ។\nCaption: ចែករំលែកចំណុចសំខាន់ៗអំពី ${topic}។\nCTA: តើអ្នកយល់យ៉ាងណា? សូមបញ្ចេញមតិ។`:`${format} content idea: ${topic}\nHook: Open with a clear question or surprising fact.\nCaption: Share the three most useful points about ${topic}.\nCTA: Invite viewers to comment with their experience.`;return NextResponse.json({result,mode:"local-template",aiProviderConnected:false,note:"Connect an AI provider server-side to enable model-generated suggestions."});}
++import { NextRequest, NextResponse } from "next/server";
++import { generateContentSuggestion } from "@/lib/ai";
++import { logAudit } from "@/lib/audit";
++import { verifySameOrigin } from "@/lib/csrf";
++import { prisma } from "@/lib/prisma";
++import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
++import { getAuthenticatedUser } from "@/lib/session";
++import { aiSuggestSchema } from "@/lib/validation";
++
++export const runtime = "nodejs";
++
++export async function POST(req: NextRequest) {
++  const ip = getClientIp(req);
++  if (!verifySameOrigin(req)) {
++    logAudit("CSRF_REJECTED", { ip, outcome: "denied", meta: { route: "/api/phase5/ai-suggest" } });
++    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
++  }
++
++  const rl = checkRateLimit(`ai-suggest:${ip}`, 30, 60_000);
++  if (!rl.allowed) {
++    logAudit("RATE_LIMIT_HIT", { ip, outcome: "denied", meta: { route: "/api/phase5/ai-suggest" } });
++    return NextResponse.json({ error: "Too many AI draft requests. Please wait a minute." }, { status: 429 });
++  }
++
++  const parsed = aiSuggestSchema.safeParse(await req.json().catch(() => null));
++  if (!parsed.success) {
++    return NextResponse.json(
++      { error: parsed.error.issues[0]?.message || "Provide a valid topic (3–300 chars), format, and language." },
++      { status: 400 },
++    );
++  }
++
++  const user = await getAuthenticatedUser();
++
++  try {
++    const suggestion = await generateContentSuggestion(parsed.data);
++
++    // Persist suggestion history only for authenticated users
++    if (user) {
++      await prisma.aiSuggestion
++        .create({
++          data: {
++            userId: user.id,
++            prompt: `${parsed.data.format}/${parsed.data.language}: ${parsed.data.topic}`.slice(0, 500),
++            result: suggestion.result,
++          },
++        })
++        .catch(() => {
++          // Non-fatal if history insert fails
++        });
++    }
++
++    logAudit("AI_SUGGEST", {
++      userId: user?.id ?? null,
++      ip,
++      outcome: "ok",
++      meta: { mode: suggestion.mode, format: parsed.data.format, language: parsed.data.language },
++    });
++
++    return NextResponse.json(suggestion);
++  } catch (err) {
++    const message = err instanceof Error ? err.message : "Could not generate suggestion.";
++    logAudit("AI_SUGGEST", {
++      userId: user?.id ?? null,
++      ip,
++      outcome: "error",
++      meta: { reason: message.slice(0, 120) },
++    });
++    return NextResponse.json({ error: message }, { status: 502 });
++  }
++}
+diff --git a/src/app/api/publish/route.ts b/src/app/api/publish/route.ts
+new file mode 100644
+index 0000000..3e4b069
+--- /dev/null
++++ b/src/app/api/publish/route.ts
+@@ -0,0 +1,93 @@
++import { NextRequest, NextResponse } from "next/server";
++import { logAudit } from "@/lib/audit";
++import { verifySameOrigin } from "@/lib/csrf";
++import { isMetaPublishingEnabled } from "@/lib/meta";
++import { prisma } from "@/lib/prisma";
++import { buildPublishIdempotencyKey, getPublishingCapabilities } from "@/lib/publishing";
++import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
++import { getAuthenticatedUser } from "@/lib/session";
++import { getStorageStatus } from "@/lib/storage";
++import { publishRequestSchema } from "@/lib/validation";
++
++export const runtime = "nodejs";
++
++export async function POST(request: NextRequest) {
++  const ip = getClientIp(request);
++  if (!verifySameOrigin(request)) {
++    logAudit("CSRF_REJECTED", { ip, outcome: "denied", meta: { route: "POST /api/publish" } });
++    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
++  }
++
++  const user = await getAuthenticatedUser();
++  if (!user) {
++    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
++  }
++
++  const rl = checkRateLimit(`publish:${user.id}`, 10, 60_000);
++  if (!rl.allowed) {
++    logAudit("RATE_LIMIT_HIT", { userId: user.id, ip, outcome: "denied", meta: { route: "POST /api/publish" } });
++    return NextResponse.json({ error: "Too many publish requests." }, { status: 429 });
++  }
++
++  const parsed = publishRequestSchema.safeParse(await request.json().catch(() => null));
++  if (!parsed.success) {
++    return NextResponse.json(
++      { error: parsed.error.issues[0]?.message || "Invalid publish request. Explicit confirmation is required." },
++      { status: 400 },
++    );
++  }
++
++  const draft = await prisma.publishJob.findFirst({
++    where: { id: parsed.data.draftId, userId: user.id },
++    include: { page: { select: { id: true, pageId: true, name: true, accessTokenEnc: true } } },
++  });
++  if (!draft) {
++    return NextResponse.json({ error: "Draft not found." }, { status: 404 });
++  }
++  if (!draft.page.accessTokenEnc) {
++    return NextResponse.json({ error: "Reconnect the Facebook Page before publishing." }, { status: 409 });
++  }
++
++  const publishingEnabled = isMetaPublishingEnabled();
++  const storage = getStorageStatus();
++  const idempotencyKey =
++    parsed.data.idempotencyKey ||
++    buildPublishIdempotencyKey({
++      userId: user.id,
++      draftId: draft.id,
++      pageRecordId: draft.pageRecordId,
++      scheduledAt: draft.scheduledAt?.toISOString() ?? null,
++    });
++
++  if (!publishingEnabled || !storage.configured) {
++    logAudit("PUBLISH_ATTEMPT_BLOCKED", {
++      userId: user.id,
++      ip,
++      outcome: "denied",
++      meta: { draftId: draft.id, format: draft.format, publishingEnabled, storageConfigured: storage.configured },
++    });
++    return NextResponse.json(
++      {
++        error: "Live publishing is not enabled yet.",
++        status: "approval_required",
++        idempotencyKey,
++        publishingEnabled,
++        storageConfigured: storage.configured,
++        capabilities: getPublishingCapabilities(publishingEnabled),
++        note: "Publishing requires verified Meta App Review (pages_manage_posts), private object storage (S3-compatible), and META_PUBLISHING_ENABLED=true.",
++      },
++      { status: 503 },
++    );
++  }
++
++  // Even when publishing flag is enabled, require a verified worker before executing Graph uploads
++  return NextResponse.json(
++    {
++      error: "Scheduled/live publishing worker is not deployed in this environment.",
++      status: "worker_not_configured",
++      idempotencyKey,
++      capabilities: getPublishingCapabilities(publishingEnabled),
++    },
++    { status: 503 },
++  );
++}
+diff --git a/src/app/build/page.tsx b/src/app/build/page.tsx
+index 7365b18..c267871 100644
+--- a/src/app/build/page.tsx
++++ b/src/app/build/page.tsx
+@@ -1,7 +1,414 @@
+ "use client";
+-import { useState } from "react";
+-export default function BuildPage(){
+- const [topic,setTopic]=useState(""); const [format,setFormat]=useState("VIDEO"); const [language,setLanguage]=useState("en"); const [result,setResult]=useState(""); const [busy,setBusy]=useState(false); const [error,setError]=useState("");
+- async function generate(e:React.FormEvent){e.preventDefault();setBusy(true);setError("");setResult("");try{const r=await fetch("/api/phase5/ai-suggest",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({topic,format,language})});const data=await r.json();if(!r.ok)throw new Error(data.error||"Could not generate draft");setResult(data.result+"\n\n"+data.note);}catch(err){setError(err instanceof Error?err.message:"Request failed");}finally{setBusy(false);}}
+- return <main className="shell"><header className="top"><a href="/" className="brand" style={{color:"inherit",textDecoration:"none"}}>NE<span>X</span>O</a><a href="/" className="pill" style={{textDecoration:"none"}}>← DASHBOARD</a></header><section className="hero"><div><div className="eyebrow">NEXO BUILD STUDIO</div><h1>Build your next<br/>video post.</h1><p className="muted">Create a structured content draft for your Facebook video workflow.</p></div></section><section className="panel" style={{maxWidth:760}}><form onSubmit={generate} style={{display:"grid",gap:18}}><label>What is your video about?<textarea required minLength={3} maxLength={300} value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Example: 5 tips for small business owners..." rows={4} style={{display:"block",width:"100%",marginTop:8,padding:14,borderRadius:10,border:"1px solid var(--line)",background:"#080d0a",color:"var(--white)"}}/></label><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}><label>Format<select value={format} onChange={e=>setFormat(e.target.value)} style={{display:"block",width:"100%",marginTop:8,padding:12,borderRadius:10,background:"#080d0a",color:"var(--white)",border:"1px solid var(--line)"}}><option value="VIDEO">Video</option><option value="REEL">Reel</option><option value="STORY">Story</option></select></label><label>Language<select value={language} onChange={e=>setLanguage(e.target.value)} style={{display:"block",width:"100%",marginTop:8,padding:12,borderRadius:10,background:"#080d0a",color:"var(--white)",border:"1px solid var(--line)"}}><option value="en">English</option><option value="km">Khmer</option></select></label></div><button className="button" disabled={busy||topic.trim().length<3}>{busy?"Building draft…":"Generate content draft ↗"}</button></form>{error&&<p style={{color:"#ff9b9b"}}>{error}</p>}{result&&<section className="section"><div className="eyebrow">DRAFT PREVIEW</div><pre style={{whiteSpace:"pre-wrap",fontFamily:"inherit",lineHeight:1.8,background:"#080d0a",border:"1px solid var(--line)",padding:18,borderRadius:12}}>{result}</pre><button className="button" onClick={()=>navigator.clipboard.writeText(result)}>Copy draft</button></section>}</section><p className="muted" style={{fontSize:13,marginTop:20}}>Current build uses a local draft template. AI provider integration, saving drafts to an authenticated account, watermark rendering, and live Meta publishing are not enabled yet.</p></main>;
++
++import { useCallback, useEffect, useState } from "react";
++
++type PageOption = {
++  id: string;
++  pageId: string;
++  name: string;
++  hasToken: boolean;
++};
++
++type DraftItem = {
++  id: string;
++  pageRecordId: string;
++  title: string;
++  caption: string;
++  format: "VIDEO" | "REEL" | "STORY";
++  mediaUrl: string | null;
++  watermarkText: string | null;
++  status: string;
++  scheduledAt: string | null;
++  metaPostId: string | null;
++  updatedAt: string;
++  page: { id: string; pageId: string; name: string };
++};
++
++export default function BuildPage() {
++  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
++  const [pages, setPages] = useState<PageOption[]>([]);
++  const [drafts, setDrafts] = useState<DraftItem[]>([]);
++
++  // AI suggestion state
++  const [topic, setTopic] = useState("");
++  const [format, setFormat] = useState<"VIDEO" | "REEL" | "STORY">("VIDEO");
++  const [language, setLanguage] = useState<"en" | "km">("en");
++  const [suggestion, setSuggestion] = useState("");
++  const [aiMode, setAiMode] = useState<string>("");
++  const [aiNote, setAiNote] = useState("");
++  const [aiBusy, setAiBusy] = useState(false);
++
++  // Persistent draft form state
++  const [editingId, setEditingId] = useState<string | null>(null);
++  const [pageRecordId, setPageRecordId] = useState("");
++  const [title, setTitle] = useState("");
++  const [caption, setCaption] = useState("");
++  const [watermarkText, setWatermarkText] = useState("");
++  const [saveBusy, setSaveBusy] = useState(false);
++  const [message, setMessage] = useState("");
++  const [error, setError] = useState("");
++
++  const loadWorkspace = useCallback(async () => {
++    try {
++      const meRes = await fetch("/api/auth/me", { cache: "no-store" });
++      if (!meRes.ok) {
++        setAuthenticated(false);
++        return;
++      }
++      setAuthenticated(true);
++      const [pagesRes, draftsRes] = await Promise.all([
++        fetch("/api/pages", { cache: "no-store" }),
++        fetch("/api/drafts", { cache: "no-store" }),
++      ]);
++      if (pagesRes.ok) {
++        const pd = (await pagesRes.json()) as { pages: PageOption[] };
++        setPages(pd.pages);
++        if (pd.pages.length > 0 && !pageRecordId) {
++          setPageRecordId(pd.pages[0].id);
++        }
++      }
++      if (draftsRes.ok) {
++        const dd = (await draftsRes.json()) as { drafts: DraftItem[] };
++        setDrafts(dd.drafts);
++      }
++    } catch {
++      setAuthenticated(false);
++    }
++  }, [pageRecordId]);
++
++  useEffect(() => {
++    void loadWorkspace();
++  }, [loadWorkspace]);
++
++  async function generate(e: React.FormEvent) {
++    e.preventDefault();
++    setAiBusy(true);
++    setError("");
++    setMessage("");
++    try {
++      const r = await fetch("/api/phase5/ai-suggest", {
++        method: "POST",
++        headers: { "content-type": "application/json" },
++        body: JSON.stringify({ topic, format, language }),
++      });
++      const data = await r.json();
++      if (!r.ok) throw new Error(data.error || "Could not generate draft");
++      setSuggestion(data.result);
++      setAiMode(data.mode || "local-template");
++      setAiNote(data.note || "");
++      if (!title.trim()) setTitle(topic.trim().slice(0, 140));
++      setCaption(data.result);
++    } catch (err) {
++      setError(err instanceof Error ? err.message : "Request failed");
++    } finally {
++      setAiBusy(false);
++    }
++  }
++
++  async function saveDraft(e: React.FormEvent) {
++    e.preventDefault();
++    setSaveBusy(true);
++    setError("");
++    setMessage("");
++    try {
++      const payload = {
++        pageRecordId,
++        title,
++        caption,
++        format,
++        watermarkText: watermarkText.trim() || null,
++      };
++      const url = editingId ? `/api/drafts/${editingId}` : "/api/drafts";
++      const method = editingId ? "PATCH" : "POST";
++      const r = await fetch(url, {
++        method,
++        headers: { "content-type": "application/json" },
++        body: JSON.stringify(payload),
++      });
++      const data = await r.json();
++      if (!r.ok) throw new Error(data.error || "Could not save draft");
++      setMessage(editingId ? "Draft updated." : "Draft saved to your account.");
++      setEditingId(data.draft.id);
++      await loadWorkspace();
++    } catch (err) {
++      setError(err instanceof Error ? err.message : "Save failed");
++    } finally {
++      setSaveBusy(false);
++    }
++  }
++
++  function reopenDraft(draft: DraftItem) {
++    setEditingId(draft.id);
++    setPageRecordId(draft.pageRecordId);
++    setTitle(draft.title);
++    setCaption(draft.caption);
++    setFormat(draft.format);
++    setWatermarkText(draft.watermarkText || "");
++    setMessage(`Editing draft: "${draft.title}"`);
++    setError("");
++  }
++
++  function resetDraftForm() {
++    setEditingId(null);
++    setTitle("");
++    setCaption("");
++    setWatermarkText("");
++    setMessage("");
++    setError("");
++  }
++
++  async function deleteDraft(id: string, draftTitle: string) {
++    if (!window.confirm(`Delete draft "${draftTitle}"?`)) return;
++    setError("");
++    setMessage("");
++    const r = await fetch(`/api/drafts/${id}`, { method: "DELETE" });
++    if (!r.ok) {
++      const d = await r.json().catch(() => ({}));
++      setError(d.error || "Could not delete draft.");
++      return;
++    }
++    if (editingId === id) resetDraftForm();
++    setMessage("Draft deleted.");
++    await loadWorkspace();
++  }
++
++  const inputStyle = {
++    display: "block",
++    width: "100%",
++    marginTop: 8,
++    padding: 12,
++    borderRadius: 10,
++    border: "1px solid var(--line)",
++    background: "#080d0a",
++    color: "var(--white)",
++  } as const;
++
++  return (
++    <main className="shell">
++      <header className="top">
++        <a href={authenticated ? "/dashboard" : "/"} className="brand" style={{ color: "inherit", textDecoration: "none" }}>
++          NE<span>X</span>O
++        </a>
++        <div style={{ display: "flex", gap: 10 }}>
++          <a href={authenticated ? "/dashboard" : "/"} className="pill" style={{ textDecoration: "none" }}>
++            ← {authenticated ? "DASHBOARD" : "LOGIN"}
++          </a>
++        </div>
++      </header>
++
++      <section className="hero">
++        <div>
++          <div className="eyebrow">NEXO BUILD STUDIO</div>
++          <h1>Build your next<br />video post.</h1>
++          <p className="muted">Generate a structured content draft, save it to your account, and prepare metadata for Facebook Video, Reel, or Story workflows.</p>
++        </div>
++      </section>
++
++      {error && (
++        <div role="alert" className="panel" style={{ borderColor: "#713d3d", background: "#281616", color: "#ffb8b8", marginBottom: 18 }}>
++          {error}
++        </div>
++      )}
++      {message && (
++        <div role="status" className="panel" style={{ borderColor: "#35523a", marginBottom: 18 }}>
++          {message}
++        </div>
++      )}
++
++      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 20 }}>
++        <section className="panel">
++          <div className="eyebrow" style={{ marginBottom: 12 }}>1. CONTENT IDEA GENERATOR</div>
++          <form onSubmit={generate} style={{ display: "grid", gap: 16 }}>
++            <label>
++              What is your video about?
++              <textarea
++                required
++                minLength={3}
++                maxLength={300}
++                value={topic}
++                onChange={(e) => setTopic(e.target.value)}
++                placeholder="Example: 5 tips for small business owners..."
++                rows={4}
++                style={inputStyle}
++              />
++            </label>
++            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
++              <label>
++                Format
++                <select value={format} onChange={(e) => setFormat(e.target.value as "VIDEO" | "REEL" | "STORY")} style={inputStyle}>
++                  <option value="VIDEO">Video</option>
++                  <option value="REEL">Reel</option>
++                  <option value="STORY">Story</option>
++                </select>
++              </label>
++              <label>
++                Language
++                <select value={language} onChange={(e) => setLanguage(e.target.value as "en" | "km")} style={inputStyle}>
++                  <option value="en">English</option>
++                  <option value="km">Khmer</option>
++                </select>
++              </label>
++            </div>
++            <button className="button" disabled={aiBusy || topic.trim().length < 3}>
++              {aiBusy ? "Generating draft…" : "Generate content draft ↗"}
++            </button>
++          </form>
++
++          {suggestion && (
++            <div className="section">
++              <div className="eyebrow">
++                {aiMode === "provider" ? "AI MODEL OUTPUT" : "LOCAL TEMPLATE DRAFT"}
++              </div>
++              <pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", lineHeight: 1.7, background: "#080d0a", border: "1px solid var(--line)", padding: 14, borderRadius: 12 }}>
++                {suggestion}
++              </pre>
++              {aiNote && <p className="muted" style={{ fontSize: 12 }}>{aiNote}</p>}
++              <button
++                type="button"
++                className="pill"
++                style={{ background: "transparent", cursor: "pointer" }}
++                onClick={() => navigator.clipboard.writeText(suggestion)}
++              >
++                Copy draft
++              </button>
++            </div>
++          )}
++        </section>
++
++        <section className="panel">
++          <div className="eyebrow" style={{ marginBottom: 12 }}>
++            2. {editingId ? "EDIT SAVED DRAFT" : "SAVE DRAFT TO ACCOUNT"}
++          </div>
++
++          {authenticated === false ? (
++            <div>
++              <p className="muted" style={{ lineHeight: 1.7 }}>
++                Sign in with Facebook to persist drafts to your private workspace and assign them to your connected Pages.
++              </p>
++              <a href="/api/meta/connect" className="button" style={{ display: "inline-block", textDecoration: "none", marginTop: 8 }}>
++                Continue with Facebook
++              </a>
++            </div>
++          ) : pages.length === 0 ? (
++            <div>
++              <p className="muted" style={{ lineHeight: 1.7 }}>
++                You don&apos;t have any connected Facebook Pages yet. Connect a Page before saving drafts.
++              </p>
++              <a href="/api/meta/connect" className="button" style={{ display: "inline-block", textDecoration: "none", marginTop: 8 }}>
++                Connect Facebook Pages
++              </a>
++            </div>
++          ) : (
++            <form onSubmit={saveDraft} style={{ display: "grid", gap: 14 }}>
++              <label>
++                Target Facebook Page
++                <select required value={pageRecordId} onChange={(e) => setPageRecordId(e.target.value)} style={inputStyle}>
++                  {pages.map((p) => (
++                    <option key={p.id} value={p.id}>{p.name} ({p.pageId})</option>
++                  ))}
++                </select>
++              </label>
++              <label>
++                Draft Title
++                <input
++                  required
++                  minLength={2}
++                  maxLength={140}
++                  value={title}
++                  onChange={(e) => setTitle(e.target.value)}
++                  placeholder="Short internal title"
++                  style={inputStyle}
++                />
++              </label>
++              <label>
++                Caption
++                <textarea
++                  maxLength={5000}
++                  rows={5}
++                  value={caption}
++                  onChange={(e) => setCaption(e.target.value)}
++                  placeholder="Write or paste your video caption…"
++                  style={inputStyle}
++                />
++              </label>
++              <label>
++                Watermark text (metadata only — rendering disabled)
++                <input
++                  maxLength={60}
++                  value={watermarkText}
++                  onChange={(e) => setWatermarkText(e.target.value)}
++                  placeholder="@YourBrand"
++                  style={inputStyle}
++                />
++              </label>
++              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
++                <button className="button" disabled={saveBusy || !pageRecordId || title.trim().length < 2}>
++                  {saveBusy ? "Saving…" : editingId ? "Update draft" : "Save draft"}
++                </button>
++                {editingId && (
++                  <button
++                    type="button"
++                    onClick={resetDraftForm}
++                    className="pill"
++                    style={{ background: "transparent", cursor: "pointer", borderColor: "var(--line)", color: "var(--muted)" }}
++                  >
++                    New draft
++                  </button>
++                )}
++              </div>
++              <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
++                Drafts are never auto-published. Live Video/Reel/Story publishing, video uploads, and watermark transcoding remain disabled until Meta App Review and private storage are configured.
++              </p>
++            </form>
++          )}
++        </section>
++      </div>
++
++      {authenticated && (
++        <section className="section">
++          <h2>Your Saved Drafts ({drafts.length})</h2>
++          {drafts.length === 0 ? (
++            <div className="panel">
++              <p className="muted" style={{ margin: 0 }}>No saved drafts yet.</p>
++            </div>
++          ) : (
++            <div className="tools">
++              {drafts.map((d) => (
++                <div key={d.id} className="panel tool">
++                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
++                    <span className="pill">{d.format}</span>
++                    <span className="status">{d.status}</span>
++                  </div>
++                  <h3>{d.title}</h3>
++                  <p>
++                    Page: {d.page.name}<br />
++                    Updated: {new Date(d.updatedAt).toLocaleString()}
++                    {d.metaPostId ? <><br />Meta Post ID: {d.metaPostId}</> : null}
++                  </p>
++                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
++                    <button
++                      type="button"
++                      onClick={() => reopenDraft(d)}
++                      className="pill"
++                      style={{ background: "transparent", cursor: "pointer" }}
++                    >
++                      Edit
++                    </button>
++                    <button
++                      type="button"
++                      onClick={() => deleteDraft(d.id, d.title)}
++                      className="pill"
++                      style={{ background: "transparent", cursor: "pointer", borderColor: "#713d3d", color: "#ffb8b8" }}
++                    >
++                      Delete
++                    </button>
++                  </div>
++                </div>
++              ))}
++            </div>
++          )}
++        </section>
++      )}
++    </main>
++  );
+ }
+\ No newline at end of file
+diff --git a/src/app/dashboard/page.tsx b/src/app/dashboard/page.tsx
+new file mode 100644
+index 0000000..2bdc0b3
+--- /dev/null
++++ b/src/app/dashboard/page.tsx
+@@ -0,0 +1,325 @@
++"use client";
++
++import { useSearchParams } from "next/navigation";
++import { Suspense, useCallback, useEffect, useState } from "react";
++
++type UserSummary = {
++  id: string;
++  name: string | null;
++  email: string | null;
++  counts: { pages: number; jobs: number; snapshots: number };
++};
++
++type PageItem = {
++  id: string;
++  pageId: string;
++  name: string;
++  hasToken: boolean;
++  tokenExpiresAt: string | null;
++  draftCount: number;
++};
++
++type HealthStatus = {
++  metaGraphApiVersion: string;
++  aiProviderConfigured: boolean;
++  aiMode: string;
++  storageConfigured: boolean;
++  watermarkWorkerConfigured: boolean;
++  publishingEnabled: boolean;
++  notice: string;
++};
++
++type AnalyticsState = {
++  status: string;
++  note?: string;
++  snapshots: Array<{ id: string; pageId: string; date: string; views: number; reach: number; reactions: number; comments: number; shares: number }>;
++};
++
++function DashboardInner() {
++  const params = useSearchParams();
++  const warning = params.get("warning");
++  const [user, setUser] = useState<UserSummary | null>(null);
++  const [pages, setPages] = useState<PageItem[]>([]);
++  const [health, setHealth] = useState<HealthStatus | null>(null);
++  const [analytics, setAnalytics] = useState<AnalyticsState | null>(null);
++  const [loading, setLoading] = useState(true);
++  const [error, setError] = useState("");
++  const [busyPageId, setBusyPageId] = useState<string | null>(null);
++
++  const load = useCallback(async () => {
++    setLoading(true);
++    setError("");
++    try {
++      const [meRes, healthRes] = await Promise.all([
++        fetch("/api/auth/me", { cache: "no-store" }),
++        fetch("/api/health", { cache: "no-store" }),
++      ]);
++      if (healthRes.ok) {
++        setHealth((await healthRes.json()) as HealthStatus);
++      }
++      if (meRes.status === 401) {
++        setUser(null);
++        setLoading(false);
++        return;
++      }
++      if (!meRes.ok) throw new Error("Failed to load account status.");
++      const meData = (await meRes.json()) as { user: UserSummary };
++      setUser(meData.user);
++
++      const [pagesRes, analyticsRes] = await Promise.all([
++        fetch("/api/pages", { cache: "no-store" }),
++        fetch("/api/analytics", { cache: "no-store" }),
++      ]);
++      if (pagesRes.ok) {
++        const pd = (await pagesRes.json()) as { pages: PageItem[] };
++        setPages(pd.pages);
++      }
++      if (analyticsRes.ok) {
++        setAnalytics((await analyticsRes.json()) as AnalyticsState);
++      }
++    } catch (err) {
++      setError(err instanceof Error ? err.message : "Could not load dashboard.");
++    } finally {
++      setLoading(false);
++    }
++  }, []);
++
++  useEffect(() => {
++    void load();
++  }, [load]);
++
++  async function disconnectPage(id: string, name: string) {
++    if (!window.confirm(`Disconnect "${name}"? This removes the stored encrypted token and associated drafts for this Page.`)) {
++      return;
++    }
++    setBusyPageId(id);
++    setError("");
++    try {
++      const res = await fetch(`/api/pages/${id}`, { method: "DELETE" });
++      if (!res.ok) {
++        const d = (await res.json().catch(() => ({}))) as { error?: string };
++        throw new Error(d.error || "Could not disconnect Page.");
++      }
++      await load();
++    } catch (err) {
++      setError(err instanceof Error ? err.message : "Failed to disconnect Page.");
++    } finally {
++      setBusyPageId(null);
++    }
++  }
++
++  async function signOut() {
++    await fetch("/api/auth/logout", { method: "POST" });
++    window.location.href = "/";
++  }
++
++  if (loading) {
++    return <main className="shell">Loading dashboard…</main>;
++  }
++
++  if (!user) {
++    return (
++      <main className="shell">
++        <header className="top">
++          <a href="/" className="brand" style={{ color: "inherit", textDecoration: "none" }}>
++            NE<span>X</span>O
++          </a>
++        </header>
++        <section className="panel" style={{ maxWidth: 520, margin: "60px auto", textAlign: "center", padding: 36 }}>
++          <h1 style={{ fontFamily: "Space Grotesk", marginTop: 0 }}>Sign in required</h1>
++          <p className="muted" style={{ lineHeight: 1.7 }}>
++            Connect your Facebook account to view your Pages, drafts, and analytics.
++          </p>
++          <a className="button" href="/api/meta/connect" style={{ display: "inline-block", textDecoration: "none", marginTop: 12 }}>
++            Continue with Facebook
++          </a>
++        </section>
++      </main>
++    );
++  }
++
++  return (
++    <main className="shell">
++      <header className="top">
++        <a href="/dashboard" className="brand" style={{ color: "inherit", textDecoration: "none" }}>
++          NE<span>X</span>O
++        </a>
++        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
++          <a href="/build" className="pill" style={{ textDecoration: "none" }}>Build Studio</a>
++          <a href="/data-deletion" className="pill" style={{ textDecoration: "none", borderColor: "var(--line)", color: "var(--muted)" }}>
++            Account &amp; Deletion
++          </a>
++          <button onClick={signOut} className="pill" style={{ background: "transparent", cursor: "pointer", borderColor: "var(--line)", color: "var(--white)" }}>
++            Sign out
++          </button>
++        </div>
++      </header>
++
++      <section className="hero">
++        <div>
++          <div className="eyebrow">WORKSPACE DASHBOARD</div>
++          <h1>Hello, {user.name || "Creator"}.</h1>
++          <p className="muted">Manage your connected Facebook Pages, saved drafts, and publishing readiness.</p>
++        </div>
++        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
++          <a href="/api/meta/connect" className="pill" style={{ textDecoration: "none" }}>Reconnect Facebook</a>
++          <a href="/build" className="button" style={{ textDecoration: "none" }}>Open Build Studio ↗</a>
++        </div>
++      </section>
++
++      {error && (
++        <div role="alert" className="panel" style={{ borderColor: "#713d3d", background: "#281616", color: "#ffb8b8", marginBottom: 18 }}>
++          {error}
++        </div>
++      )}
++
++      {warning === "no_pages" && (
++        <div role="status" className="panel" style={{ borderColor: "#5a4d22", marginBottom: 18 }}>
++          Facebook connected, but no manageable Pages were returned. Ensure your account manages at least one Page and granted <code>pages_show_list</code>.
++        </div>
++      )}
++      {warning === "pages_fetch_failed" && (
++        <div role="alert" className="panel" style={{ borderColor: "#713d3d", marginBottom: 18 }}>
++          Signed in successfully, but fetching your Facebook Pages failed. Please reconnect Facebook to retry.
++        </div>
++      )}
++      {warning === "partial_pages" && (
++        <div role="status" className="panel" style={{ borderColor: "#5a4d22", marginBottom: 18 }}>
++          Only the first batch of Pages was synced. Reconnect if you manage a large number of Pages.
++        </div>
++      )}
++
++      <section className="grid">
++        <div className="panel">
++          <div className="status">CONNECTED PAGES</div>
++          <div className="metric">{pages.length}</div>
++          <div className="muted" style={{ fontSize: 13 }}>Authorized via Meta OAuth</div>
++        </div>
++        <div className="panel">
++          <div className="status">SAVED DRAFTS</div>
++          <div className="metric">{user.counts.jobs}</div>
++          <div className="muted" style={{ fontSize: 13 }}>Scoped to your account</div>
++        </div>
++        <div className="panel">
++          <div className="status">AI MODE</div>
++          <div className="metric" style={{ fontSize: 22 }}>{health?.aiProviderConfigured ? "Provider" : "Template"}</div>
++          <div className="muted" style={{ fontSize: 13 }}>{health?.aiProviderConfigured ? "Server-side AI connected" : "Local template fallback"}</div>
++        </div>
++        <div className="panel">
++          <div className="status">LIVE PUBLISHING</div>
++          <div className="metric" style={{ fontSize: 22 }}>{health?.publishingEnabled ? "Gated" : "Disabled"}</div>
++          <div className="muted" style={{ fontSize: 13 }}>Approval &amp; storage required</div>
++        </div>
++      </section>
++
++      <section className="section">
++        <h2>Connected Facebook Pages</h2>
++        {pages.length === 0 ? (
++          <div className="panel">
++            <p className="muted" style={{ marginTop: 0 }}>No Facebook Pages are currently connected to your account.</p>
++            <a href="/api/meta/connect" className="button" style={{ display: "inline-block", textDecoration: "none" }}>
++              Connect Facebook Pages
++            </a>
++          </div>
++        ) : (
++          <div className="tools">
++            {pages.map((page) => (
++              <div key={page.id} className="panel tool">
++                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
++                  <div className="icon">f</div>
++                  <span className="pill" style={{ borderColor: page.hasToken ? "#35523a" : "#713d3d", color: page.hasToken ? "var(--green)" : "#ffb8b8" }}>
++                    {page.hasToken ? "Token encrypted" : "Reconnect needed"}
++                  </span>
++                </div>
++                <h3>{page.name}</h3>
++                <p>Page ID: {page.pageId}<br />Saved drafts: {page.draftCount}</p>
++                <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
++                  <a href="/build" className="pill" style={{ textDecoration: "none" }}>Draft post</a>
++                  <button
++                    disabled={busyPageId === page.id}
++                    onClick={() => disconnectPage(page.id, page.name)}
++                    className="pill"
++                    style={{ background: "transparent", cursor: "pointer", borderColor: "#713d3d", color: "#ffb8b8" }}
++                  >
++                    {busyPageId === page.id ? "Removing…" : "Disconnect"}
++                  </button>
++                </div>
++              </div>
++            ))}
++          </div>
++        )}
++      </section>
++
++      <section className="section">
++        <h2>Analytics</h2>
++        <div className="panel">
++          {!analytics || analytics.status !== "ok" ? (
++            <p className="muted" style={{ margin: 0, lineHeight: 1.6 }}>
++              {analytics?.note || "No analytics snapshots available yet. NEXO never fabricates metrics."}
++            </p>
++          ) : (
++            <div style={{ overflowX: "auto" }}>
++              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
++                <thead>
++                  <tr style={{ textAlign: "left", borderBottom: "1px solid var(--line)", color: "var(--muted)" }}>
++                    <th style={{ padding: "8px 6px" }}>Date</th>
++                    <th style={{ padding: "8px 6px" }}>Page ID</th>
++                    <th style={{ padding: "8px 6px" }}>Views</th>
++                    <th style={{ padding: "8px 6px" }}>Reach</th>
++                    <th style={{ padding: "8px 6px" }}>Reactions</th>
++                    <th style={{ padding: "8px 6px" }}>Comments</th>
++                    <th style={{ padding: "8px 6px" }}>Shares</th>
++                  </tr>
++                </thead>
++                <tbody>
++                  {analytics.snapshots.map((row) => (
++                    <tr key={row.id} style={{ borderBottom: "1px solid var(--line)" }}>
++                      <td style={{ padding: "8px 6px" }}>{new Date(row.date).toISOString().slice(0, 10)}</td>
++                      <td style={{ padding: "8px 6px" }}>{row.pageId}</td>
++                      <td style={{ padding: "8px 6px" }}>{row.views}</td>
++                      <td style={{ padding: "8px 6px" }}>{row.reach}</td>
++                      <td style={{ padding: "8px 6px" }}>{row.reactions}</td>
++                      <td style={{ padding: "8px 6px" }}>{row.comments}</td>
++                      <td style={{ padding: "8px 6px" }}>{row.shares}</td>
++                    </tr>
++                  ))}
++                </tbody>
++              </table>
++            </div>
++          )}
++        </div>
++      </section>
++
++      <section className="section">
++        <h2>Platform Readiness</h2>
++        <div className="tools">
++          <div className="panel tool">
++            <h3>Meta Graph API</h3>
++            <p>Configured version: <code>{health?.metaGraphApiVersion || "v27.0"}</code>. Required permissions for public publishing: <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code>.</p>
++          </div>
++          <div className="panel tool">
++            <h3>Media Storage &amp; Upload</h3>
++            <p>{health?.storageConfigured ? "Private S3-compatible object storage configured." : "Disabled: configure S3_BUCKET, S3_REGION, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY to enable secure video uploads."}</p>
++          </div>
++          <div className="panel tool">
++            <h3>Watermark Transcoding</h3>
++            <p>{health?.watermarkWorkerConfigured ? "Watermark worker endpoint configured." : "Disabled: configure WATERMARK_WORKER_URL alongside private object storage to enable video watermark rendering."}</p>
++          </div>
++        </div>
++      </section>
++
++      <footer className="footer">
++        <a href="/privacy" style={{ color: "var(--muted)", marginRight: 16 }}>Privacy Policy</a>
++        <a href="/data-deletion" style={{ color: "var(--muted)" }}>Data Deletion</a>
++      </footer>
++    </main>
++  );
++}
++
++export default function DashboardPage() {
++  return (
++    <Suspense fallback={<main className="shell">Loading dashboard…</main>}>
++      <DashboardInner />
++    </Suspense>
++  );
++}
+diff --git a/src/app/data-deletion/page.tsx b/src/app/data-deletion/page.tsx
+index 91a2f2c..16358c0 100644
+--- a/src/app/data-deletion/page.tsx
++++ b/src/app/data-deletion/page.tsx
+@@ -1 +1,138 @@
+-export default function DataDeletion(){return <main className="shell"><header className="top"><a className="brand" href="/" style={{color:"inherit",textDecoration:"none"}}>NE<span>X</span>O</a><a className="pill" href="/">← DASHBOARD</a></header><article className="panel" style={{maxWidth:820,margin:"48px auto",lineHeight:1.8}}><div className="eyebrow">ACCOUNT CONTROL</div><h1>Data Deletion Instructions</h1><p>To request deletion of information associated with NEXO, contact the service operator using the verified support contact published in the Privacy Policy. Include the email address associated with your NEXO account and state that you are requesting account and connected Facebook data deletion.</p><ol><li>We verify that the request comes from the account holder.</li><li>We revoke or remove stored Facebook Page access credentials where applicable.</li><li>We delete personal data that is not required to be retained by law.</li><li>We confirm completion or explain any legally required retention.</li></ol><p className="muted">Operator must configure a monitored support contact and implement a real deletion workflow before submitting this URL for Meta App Review. This informational page alone does not execute deletion.</p></article></main>}
+\ No newline at end of file
++"use client";
++
++import { useSearchParams } from "next/navigation";
++import { Suspense, useEffect, useState } from "react";
++
++function DataDeletionInner() {
++  const params = useSearchParams();
++  const code = params.get("code");
++  const [authenticated, setAuthenticated] = useState(false);
++  const [confirmText, setConfirmText] = useState("");
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState("");
++  const [doneMessage, setDoneMessage] = useState("");
++
++  useEffect(() => {
++    fetch("/api/auth/me", { cache: "no-store" })
++      .then((res) => setAuthenticated(res.ok))
++      .catch(() => setAuthenticated(false));
++  }, []);
++
++  async function handleDelete(e: React.FormEvent) {
++    e.preventDefault();
++    setBusy(true);
++    setError("");
++    setDoneMessage("");
++    try {
++      const r = await fetch("/api/account/delete", {
++        method: "POST",
++        headers: { "content-type": "application/json" },
++        body: JSON.stringify({ confirm: confirmText }),
++      });
++      const data = await r.json();
++      if (!r.ok) throw new Error(data.error || "Could not delete account.");
++      setDoneMessage(data.message || "Your account and connected data have been deleted.");
++      setAuthenticated(false);
++      setConfirmText("");
++    } catch (err) {
++      setError(err instanceof Error ? err.message : "Deletion failed.");
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  return (
++    <main className="shell">
++      <header className="top">
++        <a className="brand" href={authenticated ? "/dashboard" : "/"} style={{ color: "inherit", textDecoration: "none" }}>
++          NE<span>X</span>O
++        </a>
++        <a className="pill" href={authenticated ? "/dashboard" : "/"} style={{ textDecoration: "none" }}>
++          ← {authenticated ? "DASHBOARD" : "HOME"}
++        </a>
++      </header>
++      <article className="panel" style={{ maxWidth: 820, margin: "48px auto", lineHeight: 1.8 }}>
++        <div className="eyebrow">ACCOUNT CONTROL</div>
++        <h1>Data Deletion</h1>
++
++        {code && (
++          <div role="status" className="panel" style={{ borderColor: "#35523a", marginBottom: 20 }}>
++            <strong>Meta Data Deletion Request Processed</strong>
++            <br />
++            Confirmation code: <code>{code}</code>
++          </div>
++        )}
++
++        {doneMessage && (
++          <div role="status" className="panel" style={{ borderColor: "#35523a", marginBottom: 20 }}>
++            {doneMessage}
++          </div>
++        )}
++
++        {error && (
++          <div role="alert" className="panel" style={{ borderColor: "#713d3d", background: "#281616", color: "#ffb8b8", marginBottom: 20 }}>
++            {error}
++          </div>
++        )}
++
++        <h2>Self-service deletion (signed-in users)</h2>
++        {authenticated ? (
++          <form onSubmit={handleDelete} style={{ display: "grid", gap: 14, maxWidth: 520, marginBottom: 28 }}>
++            <p className="muted" style={{ margin: 0 }}>
++              This permanently deletes your NEXO user profile, connected Facebook Pages, encrypted Page access tokens, drafts, analytics snapshots, and AI suggestion history. This action cannot be undone.
++            </p>
++            <label>
++              Type <code>DELETE MY NEXO ACCOUNT</code> to confirm:
++              <input
++                required
++                value={confirmText}
++                onChange={(e) => setConfirmText(e.target.value)}
++                placeholder="DELETE MY NEXO ACCOUNT"
++                style={{
++                  display: "block",
++                  width: "100%",
++                  marginTop: 8,
++                  padding: 12,
++                  borderRadius: 10,
++                  border: "1px solid #713d3d",
++                  background: "#080d0a",
++                  color: "var(--white)",
++                }}
++              />
++            </label>
++            <button
++              className="button"
++              disabled={busy || confirmText !== "DELETE MY NEXO ACCOUNT"}
++              style={{ background: "#c94c4c", color: "#fff" }}
++            >
++              {busy ? "Deleting account…" : "Permanently delete my account"}
++            </button>
++          </form>
++        ) : (
++          <p className="muted">
++            To delete your data directly, <a href="/api/meta/connect" style={{ color: "var(--green)" }}>sign in with Facebook</a> and return to this page.
++          </p>
++        )}
++
++        <h2>Automatic Meta callback</h2>
++        <p>
++          NEXO implements the Meta Data Deletion Request Callback at <code>/api/meta/data-deletion</code>. When you remove NEXO from your Facebook Apps and Websites settings and request data deletion, Meta sends a cryptographically signed request and NEXO deletes your matching records and returns a confirmation code.
++        </p>
++
++        <h2>Manual requests</h2>
++        <p className="muted">
++          Operator requirement: publish a verified support email and legal operator address in the{" "}
++          <a href="/privacy" style={{ color: "var(--green)" }}>Privacy Policy</a> before public launch.
++        </p>
++      </article>
++    </main>
++  );
++}
++
++export default function DataDeletion() {
++  return (
++    <Suspense fallback={<main className="shell">Loading…</main>}>
++      <DataDeletionInner />
++    </Suspense>
++  );
++}
+\ No newline at end of file
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+index 527bb39..32b7909 100644
+--- a/src/app/page.tsx
++++ b/src/app/page.tsx
+@@ -1,48 +1,141 @@
+ "use client";
+ 
+ import { useSearchParams } from "next/navigation";
+-import { Suspense } from "react";
++import { Suspense, useEffect, useState } from "react";
+ 
+ function LoginScreen() {
+   const params = useSearchParams();
+   const facebook = params.get("facebook");
+   const reason = params.get("reason");
++  const [signedInName, setSignedInName] = useState<string | null>(null);
++
++  useEffect(() => {
++    let active = true;
++    fetch("/api/auth/me", { cache: "no-store" })
++      .then((res) => (res.ok ? res.json() : null))
++      .then((data) => {
++        if (active && data?.authenticated && data.user) {
++          setSignedInName(data.user.name || "Facebook user");
++        }
++      })
++      .catch(() => {});
++    return () => {
++      active = false;
++    };
++  }, []);
+ 
+   return (
+-    <main style={{minHeight:"100vh",display:"grid",placeItems:"center",padding:24}}>
+-      <section style={{width:"100%",maxWidth:460}}>
+-        <div style={{textAlign:"center",marginBottom:34}}>
+-          <div style={{fontFamily:"Space Grotesk",fontWeight:700,fontSize:34,letterSpacing:3}}>NE<span style={{color:"var(--green)"}}>X</span>O</div>
+-          <div className="eyebrow" style={{marginTop:12}}>FACEBOOK VIDEO PUBLISHING</div>
++    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24 }}>
++      <section style={{ width: "100%", maxWidth: 460 }}>
++        <div style={{ textAlign: "center", marginBottom: 34 }}>
++          <div style={{ fontFamily: "Space Grotesk", fontWeight: 700, fontSize: 34, letterSpacing: 3 }}>
++            NE<span style={{ color: "var(--green)" }}>X</span>O
++          </div>
++          <div className="eyebrow" style={{ marginTop: 12 }}>FACEBOOK VIDEO PUBLISHING</div>
+         </div>
+-        <div className="panel" style={{padding:30}}>
+-          {facebook === "connected" ? (
++        <div className="panel" style={{ padding: 30 }}>
++          {facebook === "connected" || signedInName ? (
+             <>
+-              <div className="icon" style={{marginBottom:20}}>✓</div>
+-              <h1 style={{fontFamily:"Space Grotesk",fontSize:27,margin:"0 0 10px"}}>Facebook connected</h1>
+-              <p className="muted" style={{lineHeight:1.7}}>Your Facebook account authorization was received and available Pages were saved to NEXO. Publishing remains disabled until the required Meta permissions and publishing flow are verified.</p>
+-              <a className="button" href="/build" style={{display:"inline-block",textDecoration:"none",marginTop:14}}>Open Build Studio ↗</a>
++              <div className="icon" style={{ marginBottom: 20 }}>✓</div>
++              <h1 style={{ fontFamily: "Space Grotesk", fontSize: 27, margin: "0 0 10px" }}>
++                {signedInName ? `Welcome back, ${signedInName}` : "Facebook connected"}
++              </h1>
++              <p className="muted" style={{ lineHeight: 1.7 }}>
++                Your Facebook session is active. Manage your connected Pages, create persistent content drafts, and review publishing readiness in the dashboard.
++              </p>
++              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
++                <a className="button" href="/dashboard" style={{ textDecoration: "none" }}>
++                  Open Dashboard ↗
++                </a>
++                <a className="pill" href="/build" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
++                  Build Studio
++                </a>
++              </div>
+             </>
+           ) : (
+             <>
+-              <h1 style={{fontFamily:"Space Grotesk",fontSize:28,margin:"0 0 10px"}}>Welcome to NEXO</h1>
+-              <p className="muted" style={{lineHeight:1.7,marginBottom:26}}>Connect your Facebook account to securely discover and manage the Pages you are authorized to access.</p>
+-              {facebook === "error" && <div role="alert" style={{padding:12,borderRadius:10,border:"1px solid #713d3d",background:"#281616",color:"#ffb8b8",fontSize:13,marginBottom:18}}>{reason || "Facebook connection failed. Please try again."}</div>}
+-              {facebook === "cancelled" && <div role="status" style={{padding:12,borderRadius:10,border:"1px solid var(--line)",color:"var(--muted)",fontSize:13,marginBottom:18}}>Facebook connection was cancelled.</div>}
+-              <a href="/api/meta/connect" className="button" style={{display:"flex",justifyContent:"center",alignItems:"center",gap:10,textDecoration:"none",width:"100%",padding:15}}>
+-                <span style={{fontSize:18}}>f</span> Continue with Facebook
++              <h1 style={{ fontFamily: "Space Grotesk", fontSize: 28, margin: "0 0 10px" }}>Welcome to NEXO</h1>
++              <p className="muted" style={{ lineHeight: 1.7, marginBottom: 26 }}>
++                Sign in with Facebook to securely discover and manage the Pages you are authorized to access. Facebook Login is the only supported sign-in method for this MVP.
++              </p>
++              {facebook === "error" && (
++                <div
++                  role="alert"
++                  style={{
++                    padding: 12,
++                    borderRadius: 10,
++                    border: "1px solid #713d3d",
++                    background: "#281616",
++                    color: "#ffb8b8",
++                    fontSize: 13,
++                    marginBottom: 18,
++                  }}
++                >
++                  {reason || "Facebook connection failed. Please try again."}
++                </div>
++              )}
++              {facebook === "cancelled" && (
++                <div
++                  role="status"
++                  style={{
++                    padding: 12,
++                    borderRadius: 10,
++                    border: "1px solid var(--line)",
++                    color: "var(--muted)",
++                    fontSize: 13,
++                    marginBottom: 18,
++                  }}
++                >
++                  Facebook connection was cancelled.
++                </div>
++              )}
++              <a
++                href="/api/meta/connect"
++                className="button"
++                style={{
++                  display: "flex",
++                  justifyContent: "center",
++                  alignItems: "center",
++                  gap: 10,
++                  textDecoration: "none",
++                  width: "100%",
++                  padding: 15,
++                }}
++              >
++                <span style={{ fontSize: 18 }}>f</span> Continue with Facebook
+               </a>
+-              <p className="muted" style={{fontSize:12,lineHeight:1.6,marginTop:20}}>You will be redirected to Facebook to approve access. NEXO does not ask for or store your Facebook password.</p>
+-              <div style={{borderTop:"1px solid var(--line)",marginTop:22,paddingTop:18,fontSize:12,color:"var(--muted)",textAlign:"center"}}>By continuing, you agree to our <a href="/privacy" style={{color:"var(--green)"}}>Privacy Policy</a> and <a href="/data-deletion" style={{color:"var(--green)"}}>Data Deletion</a>.</div>
++              <p className="muted" style={{ fontSize: 12, lineHeight: 1.6, marginTop: 20 }}>
++                You will be redirected to Facebook to approve access. NEXO does not ask for or store your Facebook password.
++              </p>
++              <div
++                style={{
++                  borderTop: "1px solid var(--line)",
++                  marginTop: 22,
++                  paddingTop: 18,
++                  fontSize: 12,
++                  color: "var(--muted)",
++                  textAlign: "center",
++                }}
++              >
++                By continuing, you agree to our{" "}
++                <a href="/privacy" style={{ color: "var(--green)" }}>Privacy Policy</a> and{" "}
++                <a href="/data-deletion" style={{ color: "var(--green)" }}>Data Deletion</a>.
++              </div>
+             </>
+           )}
+         </div>
+-        <p style={{textAlign:"center",fontSize:12,color:"var(--muted)",marginTop:22}}>NEXO · Secure Facebook Page connection</p>
++        <p style={{ textAlign: "center", fontSize: 12, color: "var(--muted)", marginTop: 22 }}>
++          NEXO · Secure Facebook Page connection
++        </p>
+       </section>
+     </main>
+   );
+ }
+ 
+ export default function Home() {
+-  return <Suspense fallback={<main className="shell">Loading NEXO…</main>}><LoginScreen /></Suspense>;
++  return (
++    <Suspense fallback={<main className="shell">Loading NEXO…</main>}>
++      <LoginScreen />
++    </Suspense>
++  );
+ }
+diff --git a/src/app/privacy/page.tsx b/src/app/privacy/page.tsx
+index 8ec42fd..516005a 100644
+--- a/src/app/privacy/page.tsx
++++ b/src/app/privacy/page.tsx
+@@ -1 +1,45 @@
+-export default function Privacy(){return <main className="shell"><header className="top"><a className="brand" href="/" style={{color:"inherit",textDecoration:"none"}}>NE<span>X</span>O</a><a className="pill" href="/">← DASHBOARD</a></header><article className="panel" style={{maxWidth:820,margin:"48px auto",lineHeight:1.8}}><div className="eyebrow">LEGAL</div><h1>Privacy Policy</h1><p className="muted">Last updated: December 29, 2026</p><h2>Information we handle</h2><p>NEXO is designed to manage Facebook Page publishing workflows. When enabled, the service may process account identifiers, Page details, publishing content, media references, and performance metrics needed to provide requested features.</p><h2>How information is used</h2><p>Information is used to authenticate users, connect Pages with permission, prepare and schedule content, display analytics, protect the service, and respond to support requests.</p><h2>Meta data</h2><p>Facebook data is accessed only after the user authorizes the relevant permissions. NEXO must not sell Meta platform data or use it outside the purpose disclosed to the user and permitted by Meta.</p><h2>Security and retention</h2><p>Credentials and access tokens must be stored server-side using encryption and least-privilege access. Data should be retained only while needed for the requested service or legal obligations.</p><h2>Your choices</h2><p>Users may disconnect Pages and request deletion of account data. See the <a href="/data-deletion" style={{color:"var(--green)"}}>Data Deletion page</a>.</p><h2>Contact</h2><p>Replace this paragraph with the legal operator's verified support email and business address before public launch.</p><p className="muted">Launch requirement: this template is not legal advice and is not a substitute for a reviewed policy identifying the actual operator, processors, retention periods, and contact details.</p></article></main>}
+\ No newline at end of file
++export default function Privacy() {
++  return (
++    <main className="shell">
++      <header className="top">
++        <a className="brand" href="/" style={{ color: "inherit", textDecoration: "none" }}>
++          NE<span>X</span>O
++        </a>
++        <a className="pill" href="/" style={{ textDecoration: "none" }}>← HOME</a>
++      </header>
++      <article className="panel" style={{ maxWidth: 820, margin: "48px auto", lineHeight: 1.8 }}>
++        <div className="eyebrow">LEGAL</div>
++        <h1>Privacy Policy</h1>
++        <p className="muted">Last updated: December 29, 2026</p>
++        <h2>Information we handle</h2>
++        <p>
++          NEXO is designed to manage Facebook Page publishing workflows. When you sign in with Facebook, the service stores your basic Meta user identifier, display name, email (if granted), authorized Page identifiers and names, encrypted Page access tokens, drafts you create, and any analytics snapshots or AI suggestions associated with your account.
++        </p>
++        <h2>How information is used</h2>
++        <p>
++          Information is used strictly to authenticate you, discover and manage Facebook Pages you authorize, store your drafts, provide content suggestions, display analytics, enforce security, and execute data deletion requests.
++        </p>
++        <h2>Meta data</h2>
++        <p>
++          Facebook data is accessed only after you explicitly authorize the requested permissions. NEXO does not sell Meta platform data or use it outside the purposes disclosed here and permitted by Meta Platform Terms.
++        </p>
++        <h2>Security and retention</h2>
++        <p>
++          Page access tokens are encrypted at rest with AES-256-GCM before storage in PostgreSQL. User sessions use encrypted, HTTP-only, SameSite cookies (Secure in production). State-changing routes enforce same-origin CSRF checks and rate limits. Data is retained until you disconnect a Page or delete your account.
++        </p>
++        <h2>Your choices &amp; deletion</h2>
++        <p>
++          You may disconnect individual Pages from the Dashboard or permanently delete your account and all associated data on the{" "}
++          <a href="/data-deletion" style={{ color: "var(--green)" }}>Data Deletion page</a>. NEXO also supports Meta&apos;s signed Data Deletion Request Callback at <code>/api/meta/data-deletion</code>.
++        </p>
++        <h2>Contact</h2>
++        <p>
++          Replace this paragraph with the legal operator&apos;s verified support email and business address before public launch.
++        </p>
++        <p className="muted">
++          Launch requirement: this document is an engineering template, not legal advice. Complete operator identity, processors, retention periods, and monitored contact details before submitting for public Meta App Review.
++        </p>
++      </article>
++    </main>
++  );
++}
+\ No newline at end of file
+diff --git a/src/lib/ai.ts b/src/lib/ai.ts
+new file mode 100644
+index 0000000..fd79c45
+--- /dev/null
++++ b/src/lib/ai.ts
+@@ -0,0 +1,120 @@
++export type AiSuggestionRequest = {
++  topic: string;
++  format: "VIDEO" | "REEL" | "STORY";
++  language: "en" | "km";
++};
++
++export type AiSuggestionResponse = {
++  result: string;
++  mode: "provider" | "local-template";
++  aiProviderConnected: boolean;
++  provider?: string;
++  model?: string;
++  note: string;
++};
++
++const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
++const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
++const MAX_OUTPUT_CHARS = 2400;
++const REQUEST_TIMEOUT_MS = 12_000;
++
++export function isAiProviderConfigured(): boolean {
++  return Boolean(process.env.OPENAI_API_KEY?.trim() || process.env.AI_API_KEY?.trim());
++}
++
++function buildLocalTemplate({ topic, format, language }: AiSuggestionRequest): string {
++  if (language === "km") {
++    return [
++      `គំនិតមាតិកា ${format}: ${topic}`,
++      `Hook: ចាប់ផ្ដើមដោយសំណួរដែលទាក់ទាញអំពី ${topic}។`,
++      `Caption: ចែករំលែកចំណុចសំខាន់ៗចំនួន ៣ អំពី ${topic} ដោយសាមញ្ញ និងមានប្រយោជន៍។`,
++      `CTA: តើអ្នកយល់យ៉ាងណា? សូមបញ្ចេញមតិខាងក្រោម។`,
++    ].join("\n");
++  }
++  return [
++    `${format} content idea: ${topic}`,
++    `Hook: Open with a clear question or surprising insight about ${topic}.`,
++    `Caption: Share the three most practical takeaways about ${topic}.`,
++    `CTA: Ask viewers to comment with their experience or question.`,
++  ].join("\n");
++}
++
++export async function generateContentSuggestion(
++  input: AiSuggestionRequest,
++): Promise<AiSuggestionResponse> {
++  const apiKey = process.env.OPENAI_API_KEY?.trim() || process.env.AI_API_KEY?.trim();
++  if (!apiKey) {
++    return {
++      result: buildLocalTemplate(input),
++      mode: "local-template",
++      aiProviderConnected: false,
++      note: "Local template fallback active. Configure OPENAI_API_KEY server-side to enable model-generated drafts.",
++    };
++  }
++
++  const baseUrl = (process.env.OPENAI_BASE_URL?.trim() || DEFAULT_OPENAI_BASE_URL).replace(/\/$/, "");
++  const model = process.env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL;
++  const languageLabel = input.language === "km" ? "Khmer (Cambodian)" : "English";
++
++  const controller = new AbortController();
++  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
++
++  try {
++    const response = await fetch(`${baseUrl}/chat/completions`, {
++      method: "POST",
++      headers: {
++        Authorization: `Bearer ${apiKey}`,
++        "Content-Type": "application/json",
++      },
++      body: JSON.stringify({
++        model,
++        temperature: 0.7,
++        max_tokens: 450,
++        messages: [
++          {
++            role: "system",
++            content:
++              "You are a concise Facebook video content strategist. Respond with Hook, Caption, and CTA. Keep the output clear, safe, and free of exaggerated claims.",
++          },
++          {
++            role: "user",
++            content: `Write a ${input.format} draft in ${languageLabel} about: ${input.topic}`,
++          },
++        ],
++      }),
++      signal: controller.signal,
++      cache: "no-store",
++    });
++
++    if (response.status === 429) {
++      throw new Error("AI provider rate limit reached. Please try again in a moment.");
++    }
++    if (!response.ok) {
++      throw new Error(`AI provider request failed (HTTP ${response.status}).`);
++    }
++
++    const data = (await response.json()) as {
++      choices?: Array<{ message?: { content?: string } }>;
++    };
++    const content = data.choices?.[0]?.message?.content?.trim();
++    if (!content) {
++      throw new Error("AI provider returned an empty response.");
++    }
++
++    return {
++      result: content.slice(0, MAX_OUTPUT_CHARS),
++      mode: "provider",
++      aiProviderConnected: true,
++      provider: "openai-compatible",
++      model,
++      note: `Generated by ${model} via server-side provider adapter.`,
++    };
++  } catch (err) {
++    if (err instanceof Error && err.name === "AbortError") {
++      throw new Error("AI provider request timed out. Please try again.");
++    }
++    throw err;
++  } finally {
++    clearTimeout(timeout);
++  }
++}
+diff --git a/src/lib/audit.ts b/src/lib/audit.ts
+new file mode 100644
+index 0000000..67a7d14
+--- /dev/null
++++ b/src/lib/audit.ts
+@@ -0,0 +1,60 @@
++export type AuditEventType =
++  | "AUTH_LOGIN"
++  | "AUTH_LOGOUT"
++  | "OAUTH_START"
++  | "OAUTH_CALLBACK_OK"
++  | "OAUTH_CALLBACK_ERR"
++  | "PAGE_DISCONNECT"
++  | "DRAFT_CREATE"
++  | "DRAFT_UPDATE"
++  | "DRAFT_DELETE"
++  | "AI_SUGGEST"
++  | "PUBLISH_ATTEMPT_BLOCKED"
++  | "ACCOUNT_DELETE"
++  | "META_DATA_DELETION_CALLBACK"
++  | "RATE_LIMIT_HIT"
++  | "CSRF_REJECTED";
++
++const SENSITIVE_KEY_PATTERN = /token|secret|password|authorization|cookie|code|key/i;
++
++function sanitizeMeta(meta?: Record<string, unknown>): Record<string, unknown> {
++  if (!meta) return {};
++  const clean: Record<string, unknown> = {};
++  for (const [k, v] of Object.entries(meta)) {
++    if (SENSITIVE_KEY_PATTERN.test(k)) {
++      clean[k] = "[REDACTED]";
++    } else if (typeof v === "string") {
++      clean[k] = v.slice(0, 200);
++    } else if (typeof v === "number" || typeof v === "boolean" || v === null) {
++      clean[k] = v;
++    } else {
++      clean[k] = String(v).slice(0, 120);
++    }
++  }
++  return clean;
++}
++
++/**
++ * Writes a structured, secret-redacted security audit log entry to stdout.
++ */
++export function logAudit(
++  event: AuditEventType,
++  details: {
++    userId?: string | null;
++    ip?: string | null;
++    outcome?: "ok" | "denied" | "error";
++    meta?: Record<string, unknown>;
++  } = {},
++): void {
++  const entry = {
++    ts: new Date().toISOString(),
++    level: "audit",
++    event,
++    outcome: details.outcome ?? "ok",
++    userId: details.userId ?? null,
++    ip: details.ip ?? null,
++    ...sanitizeMeta(details.meta),
++  };
++  // Structured JSON log for Railway log ingestion
++  console.log(JSON.stringify(entry));
++}
+diff --git a/src/lib/csrf.ts b/src/lib/csrf.ts
+new file mode 100644
+index 0000000..c679454
+--- /dev/null
++++ b/src/lib/csrf.ts
+@@ -0,0 +1,37 @@
++import { NextRequest } from "next/server";
++
++/**
++ * Validates that state-changing requests originate from the same site (APP_URL or request host).
++ */
++export function verifySameOrigin(request: NextRequest): boolean {
++  const method = request.method.toUpperCase();
++  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
++
++  const origin = request.headers.get("origin");
++  const referer = request.headers.get("referer");
++  const allowedHosts = new Set<string>();
++
++  const configuredAppUrl = process.env.APP_URL?.trim();
++  if (configuredAppUrl) {
++    try {
++      allowedHosts.add(new URL(configuredAppUrl).origin);
++    } catch {
++      // ignore invalid APP_URL
++    }
++  }
++  allowedHosts.add(request.nextUrl.origin);
++
++  if (origin) {
++    return allowedHosts.has(origin);
++  }
++  if (referer) {
++    try {
++      return allowedHosts.has(new URL(referer).origin);
++    } catch {
++      return false;
++    }
++  }
++
++  // Non-browser requests without Origin/Referer are rejected for cookie-authenticated mutations
++  return false;
++}
+diff --git a/src/lib/meta.ts b/src/lib/meta.ts
+new file mode 100644
+index 0000000..a6ea86b
+--- /dev/null
++++ b/src/lib/meta.ts
+@@ -0,0 +1,94 @@
++import { createHmac, timingSafeEqual } from "node:crypto";
++
++export const DEFAULT_GRAPH_API_VERSION = "v27.0";
++
++export function getMetaGraphApiVersion(): string {
++  const configured = process.env.META_GRAPH_API_VERSION?.trim();
++  if (configured && /^v\d+\.\d+$/.test(configured)) {
++    return configured;
++  }
++  return DEFAULT_GRAPH_API_VERSION;
++}
++
++export function getMetaGraphBaseUrl(): string {
++  return `https://graph.facebook.com/${getMetaGraphApiVersion()}`;
++}
++
++export function getMetaOAuthDialogUrl(): string {
++  return `https://www.facebook.com/${getMetaGraphApiVersion()}/dialog/oauth`;
++}
++
++export const REQUIRED_META_SCOPES = [
++  "pages_show_list",
++  "pages_read_engagement",
++  "pages_manage_posts",
++] as const;
++
++export function isMetaOAuthConfigured(): boolean {
++  return Boolean(
++    process.env.META_APP_ID &&
++      process.env.META_APP_SECRET &&
++      process.env.META_REDIRECT_URI &&
++      process.env.META_TOKEN_ENCRYPTION_KEY,
++  );
++}
++
++export function isMetaPublishingEnabled(): boolean {
++  return process.env.META_PUBLISHING_ENABLED === "true" && isMetaOAuthConfigured();
++}
++
++export function verifyOAuthState(received: string | null, expected: string | undefined): boolean {
++  if (!received || !expected) return false;
++  const a = Buffer.from(received, "utf8");
++  const b = Buffer.from(expected, "utf8");
++  if (a.length !== b.length || a.length < 32) return false;
++  return timingSafeEqual(a, b);
++}
++
++export type MetaSignedRequestPayload = {
++  user_id?: string;
++  algorithm?: string;
++  issued_at?: number;
++  [key: string]: unknown;
++};
++
++/**
++ * Verifies a Meta `signed_request` (used by Data Deletion & Deauthorize callbacks).
++ * Returns the parsed JSON payload if valid, or null if invalid/tampered.
++ */
++export function verifyMetaSignedRequest(
++  signedRequest: string,
++  appSecret: string,
++): MetaSignedRequestPayload | null {
++  if (!signedRequest || !appSecret) return null;
++  const parts = signedRequest.split(".");
++  if (parts.length !== 2) return null;
++  const [encodedSig, encodedPayload] = parts;
++  if (!encodedSig || !encodedPayload) return null;
++
++  try {
++    const receivedSig = Buffer.from(encodedSig, "base64url");
++    const expectedSig = createHmac("sha256", appSecret).update(encodedPayload).digest();
++    if (receivedSig.length !== expectedSig.length || !timingSafeEqual(receivedSig, expectedSig)) {
++      return null;
++    }
++
++    const payloadText = Buffer.from(encodedPayload, "base64url").toString("utf8");
++    const payload = JSON.parse(payloadText) as MetaSignedRequestPayload;
++    if (payload.algorithm && payload.algorithm.toUpperCase() !== "HMAC-SHA256") {
++      return null;
++    }
++    return payload;
++  } catch {
++    return null;
++  }
++}
++
++export function redactMetaError(message: string): string {
++  // Never leak tokens, OAuth codes, or app secrets in error strings
++  return message
++    .replace(/access_token=[^&\s"']+/gi, "access_token=[REDACTED]")
++    .replace(/client_secret=[^&\s"']+/gi, "client_secret=[REDACTED]")
++    .replace(/code=[^&\s"']+/gi, "code=[REDACTED]")
++    .slice(0, 240);
++}
+diff --git a/src/lib/publishing.ts b/src/lib/publishing.ts
+new file mode 100644
+index 0000000..fd673f0
+--- /dev/null
++++ b/src/lib/publishing.ts
+@@ -0,0 +1,65 @@
++import { createHash } from "node:crypto";
++
++export type PublishStatus = "DRAFT" | "SCHEDULED" | "PUBLISHING" | "PUBLISHED" | "FAILED";
++
++const ALLOWED_TRANSITIONS: Record<PublishStatus, ReadonlyArray<PublishStatus>> = {
++  DRAFT: ["DRAFT", "SCHEDULED", "PUBLISHING"],
++  SCHEDULED: ["DRAFT", "SCHEDULED", "PUBLISHING"],
++  PUBLISHING: ["PUBLISHED", "FAILED"],
++  PUBLISHED: [],
++  FAILED: ["DRAFT", "SCHEDULED", "PUBLISHING"],
++};
++
++export function canTransitionPublishStatus(from: PublishStatus, to: PublishStatus): boolean {
++  return ALLOWED_TRANSITIONS[from]?.includes(to) ?? false;
++}
++
++/**
++ * Generates a deterministic idempotency key for a publish attempt.
++ */
++export function buildPublishIdempotencyKey(params: {
++  userId: string;
++  draftId: string;
++  pageRecordId: string;
++  scheduledAt?: string | null;
++}): string {
++  const raw = [
++    params.userId,
++    params.draftId,
++    params.pageRecordId,
++    params.scheduledAt ?? "immediate",
++  ].join(":");
++  return createHash("sha256").update(raw).digest("hex").slice(0, 32);
++}
++
++/**
++ * Exponential backoff delay in milliseconds for retryable publish failures.
++ */
++export function calculateRetryBackoffMs(attempt: number, baseMs = 5_000, maxMs = 300_000): number {
++  const safeAttempt = Math.max(0, Math.min(attempt, 10));
++  return Math.min(maxMs, baseMs * Math.pow(2, safeAttempt));
++}
++
++export type PublishingCapabilityStatus = {
++  format: "VIDEO" | "REEL" | "STORY";
++  enabled: boolean;
++  reason: string;
++};
++
++export function getPublishingCapabilities(publishingEnabled: boolean): PublishingCapabilityStatus[] {
++  if (!publishingEnabled) {
++    const reason =
++      "Disabled until Meta App Review approves pages_manage_posts, storage is configured, and META_PUBLISHING_ENABLED=true is verified.";
++    return [
++      { format: "VIDEO", enabled: false, reason },
++      { format: "REEL", enabled: false, reason },
++      { format: "STORY", enabled: false, reason },
++    ];
++  }
++
++  return [
++    { format: "VIDEO", enabled: true, reason: "Requires verified Page access token and object storage URL." },
++    { format: "REEL", enabled: false, reason: "Not enabled yet: 3-phase /{page-id}/video_reels worker requires approval and media pipeline verification." },
++    { format: "STORY", enabled: false, reason: "Not enabled yet: Page Stories publishing requires verified Meta approval and media pipeline." },
++  ];
++}
+diff --git a/src/lib/rate-limit.ts b/src/lib/rate-limit.ts
+new file mode 100644
+index 0000000..b963adf
+--- /dev/null
++++ b/src/lib/rate-limit.ts
+@@ -0,0 +1,55 @@
++import { NextRequest } from "next/server";
++
++type BucketEntry = {
++  count: number;
++  resetAt: number;
++};
++
++const buckets = new Map<string, BucketEntry>();
++const MAX_BUCKETS = 10_000;
++
++export function getClientIp(request: NextRequest): string {
++  const forwarded = request.headers.get("x-forwarded-for");
++  if (forwarded) {
++    const first = forwarded.split(",")[0]?.trim();
++    if (first) return first;
++  }
++  return request.headers.get("x-real-ip")?.trim() || "unknown";
++}
++
++export type RateLimitResult = {
++  allowed: boolean;
++  remaining: number;
++  resetAt: number;
++};
++
++export function checkRateLimit(
++  key: string,
++  limit: number,
++  windowMs: number,
++  now = Date.now(),
++): RateLimitResult {
++  if (buckets.size > MAX_BUCKETS) {
++    for (const [k, v] of buckets.entries()) {
++      if (v.resetAt <= now) buckets.delete(k);
++    }
++  }
++
++  const existing = buckets.get(key);
++  if (!existing || existing.resetAt <= now) {
++    const entry: BucketEntry = { count: 1, resetAt: now + windowMs };
++    buckets.set(key, entry);
++    return { allowed: true, remaining: Math.max(0, limit - 1), resetAt: entry.resetAt };
++  }
++
++  if (existing.count >= limit) {
++    return { allowed: false, remaining: 0, resetAt: existing.resetAt };
++  }
++
++  existing.count += 1;
++  return { allowed: true, remaining: Math.max(0, limit - existing.count), resetAt: existing.resetAt };
++}
++
++export function resetRateLimitsForTest() {
++  buckets.clear();
++}
+diff --git a/src/lib/session-token.ts b/src/lib/session-token.ts
+new file mode 100644
+index 0000000..22de5b9
+--- /dev/null
++++ b/src/lib/session-token.ts
+@@ -0,0 +1,117 @@
++import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
++
++export const SESSION_COOKIE_NAME = "nexo_session";
++export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
++export const SESSION_ROTATE_AFTER_SECONDS = 60 * 60 * 24; // rotate daily
++
++export type SessionPayload = {
++  sid: string;
++  uid: string;
++  metaUserId: string | null;
++  name: string | null;
++  email: string | null;
++  iat: number;
++  exp: number;
++};
++
++function getSessionKey(): Buffer {
++  const dedicated = process.env.SESSION_SECRET?.trim();
++  if (dedicated && dedicated.length >= 32) {
++    return createHash("sha256").update(`nexo-session:${dedicated}`).digest();
++  }
++  const master = process.env.META_TOKEN_ENCRYPTION_KEY?.trim();
++  if (master) {
++    // Domain-separated key derivation so the session key is distinct from the token key
++    return createHash("sha256").update(`nexo-session-v1:${master}`).digest();
++  }
++  throw new Error("SESSION_SECRET or META_TOKEN_ENCRYPTION_KEY must be configured");
++}
++
++export function createSessionToken(
++  user: { id: string; metaUserId?: string | null; name?: string | null; email?: string | null },
++  nowSeconds = Math.floor(Date.now() / 1000),
++  ttlSeconds = SESSION_TTL_SECONDS,
++): { token: string; payload: SessionPayload } {
++  const payload: SessionPayload = {
++    sid: randomBytes(16).toString("hex"),
++    uid: user.id,
++    metaUserId: user.metaUserId ?? null,
++    name: user.name ?? null,
++    email: user.email ?? null,
++    iat: nowSeconds,
++    exp: nowSeconds + ttlSeconds,
++  };
++  const key = getSessionKey();
++  const iv = randomBytes(12);
++  const cipher = createCipheriv("aes-256-gcm", key, iv);
++  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final()]);
++  const tag = cipher.getAuthTag();
++  const token = [iv, tag, ciphertext].map((part) => part.toString("base64url")).join(".");
++  return { token, payload };
++}
++
++export function verifySessionToken(
++  token: string | undefined | null,
++  nowSeconds = Math.floor(Date.now() / 1000),
++): SessionPayload | null {
++  if (!token) return null;
++  const parts = token.split(".");
++  if (parts.length !== 3) return null;
++  const [ivText, tagText, dataText] = parts;
++  if (!ivText || !tagText || !dataText) return null;
++
++  try {
++    const key = getSessionKey();
++    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivText, "base64url"));
++    decipher.setAuthTag(Buffer.from(tagText, "base64url"));
++    const plaintext = Buffer.concat([
++      decipher.update(Buffer.from(dataText, "base64url")),
++      decipher.final(),
++    ]).toString("utf8");
++    const parsed = JSON.parse(plaintext) as Partial<SessionPayload>;
++    if (
++      typeof parsed.sid !== "string" ||
++      typeof parsed.uid !== "string" ||
++      typeof parsed.iat !== "number" ||
++      typeof parsed.exp !== "number"
++    ) {
++      return null;
++    }
++    if (parsed.exp <= nowSeconds) return null;
++    if (parsed.iat > nowSeconds + 60) return null;
++    return {
++      sid: parsed.sid,
++      uid: parsed.uid,
++      metaUserId: typeof parsed.metaUserId === "string" ? parsed.metaUserId : null,
++      name: typeof parsed.name === "string" ? parsed.name : null,
++      email: typeof parsed.email === "string" ? parsed.email : null,
++      iat: parsed.iat,
++      exp: parsed.exp,
++    };
++  } catch {
++    return null;
++  }
++}
++
++export function shouldRotateSession(
++  payload: SessionPayload,
++  nowSeconds = Math.floor(Date.now() / 1000),
++): boolean {
++  return nowSeconds - payload.iat >= SESSION_ROTATE_AFTER_SECONDS;
++}
++
++export function sessionCookieOptions(maxAge = SESSION_TTL_SECONDS) {
++  return {
++    httpOnly: true,
++    secure: process.env.NODE_ENV === "production",
++    sameSite: "lax" as const,
++    path: "/",
++    maxAge,
++  };
++}
++
++export function isSessionConfigured(): boolean {
++  const dedicated = process.env.SESSION_SECRET?.trim();
++  if (dedicated && dedicated.length >= 32) return true;
++  return Boolean(process.env.META_TOKEN_ENCRYPTION_KEY?.trim());
++}
+diff --git a/src/lib/session.ts b/src/lib/session.ts
+new file mode 100644
+index 0000000..ad6996c
+--- /dev/null
++++ b/src/lib/session.ts
+@@ -0,0 +1,47 @@
++import { cookies } from "next/headers";
++import { prisma } from "@/lib/prisma";
++import {
++  SESSION_COOKIE_NAME,
++  verifySessionToken,
++} from "@/lib/session-token";
++
++export {
++  SESSION_COOKIE_NAME,
++  SESSION_TTL_SECONDS,
++  SESSION_ROTATE_AFTER_SECONDS,
++  createSessionToken,
++  verifySessionToken,
++  shouldRotateSession,
++  sessionCookieOptions,
++  isSessionConfigured,
++} from "@/lib/session-token";
++export type { SessionPayload } from "@/lib/session-token";
++
++export type AuthenticatedUser = {
++  id: string;
++  metaUserId: string | null;
++  name: string | null;
++  email: string | null;
++  createdAt: Date;
++};
++
++/**
++ * Verifies the encrypted HTTP-only session cookie and confirms the user still exists in PostgreSQL.
++ * Returns null if unauthenticated, expired, tampered, or deleted.
++ */
++export async function getAuthenticatedUser(): Promise<AuthenticatedUser | null> {
++  const cookieStore = await cookies();
++  const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
++  const payload = verifySessionToken(raw);
++  if (!payload) return null;
++
++  try {
++    const user = await prisma.user.findUnique({
++      where: { id: payload.uid },
++      select: { id: true, metaUserId: true, name: true, email: true, createdAt: true },
++    });
++    return user;
++  } catch {
++    return null;
++  }
++}
+diff --git a/src/lib/storage.ts b/src/lib/storage.ts
+new file mode 100644
+index 0000000..90fd469
+--- /dev/null
++++ b/src/lib/storage.ts
+@@ -0,0 +1,28 @@
++export type StorageStatus = {
++  configured: boolean;
++  provider: "s3-compatible" | "none";
++  bucket: string | null;
++  watermarkWorkerConfigured: boolean;
++  note: string;
++};
++
++export function getStorageStatus(): StorageStatus {
++  const bucket = process.env.S3_BUCKET?.trim() || null;
++  const region = process.env.S3_REGION?.trim() || null;
++  const accessKey = process.env.S3_ACCESS_KEY_ID?.trim() || null;
++  const secretKey = process.env.S3_SECRET_ACCESS_KEY?.trim() || null;
++  const configured = Boolean(bucket && region && accessKey && secretKey);
++  const watermarkWorkerConfigured = Boolean(configured && process.env.WATERMARK_WORKER_URL?.trim());
++
++  return {
++    configured,
++    provider: configured ? "s3-compatible" : "none",
++    bucket: configured ? bucket : null,
++    watermarkWorkerConfigured,
++    note: configured
++      ? watermarkWorkerConfigured
++        ? "Object storage and watermark worker are configured."
++        : "Object storage is configured. Watermark transcoding worker (WATERMARK_WORKER_URL) is not configured."
++      : "Video upload and watermark processing are safely disabled. Configure S3_BUCKET, S3_REGION, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY (and WATERMARK_WORKER_URL for transcoding) to enable private media storage.",
++  };
++}
+diff --git a/src/lib/validation.ts b/src/lib/validation.ts
+new file mode 100644
+index 0000000..b24f4a5
+--- /dev/null
++++ b/src/lib/validation.ts
+@@ -0,0 +1,87 @@
++import { z } from "zod";
++
++export const CONTENT_FORMATS = ["VIDEO", "REEL", "STORY"] as const;
++export const LANGUAGES = ["en", "km"] as const;
++export const WATERMARK_POSITIONS = [
++  "top-left",
++  "top-right",
++  "bottom-left",
++  "bottom-right",
++  "center",
++] as const;
++
++export const ALLOWED_VIDEO_MIME_TYPES = [
++  "video/mp4",
++  "video/quicktime",
++  "video/webm",
++] as const;
++
++export const MAX_VIDEO_SIZE_BYTES = 250 * 1024 * 1024; // 250 MB safe default cap
++
++export const aiSuggestSchema = z.object({
++  topic: z.string().trim().min(3, "Topic must be at least 3 characters.").max(300, "Topic must be 300 characters or less."),
++  format: z.enum(CONTENT_FORMATS).default("VIDEO"),
++  language: z.enum(LANGUAGES).default("en"),
++});
++
++export const createDraftSchema = z.object({
++  pageRecordId: z.string().trim().min(1, "Select a connected Facebook Page."),
++  title: z.string().trim().min(2, "Title must be at least 2 characters.").max(140, "Title must be 140 characters or less."),
++  caption: z.string().trim().max(5000, "Caption must be 5,000 characters or less.").default(""),
++  format: z.enum(CONTENT_FORMATS).default("VIDEO"),
++  mediaUrl: z
++    .string()
++    .trim()
++    .url("Media URL must be a valid URL.")
++    .refine((val) => val.startsWith("https://"), "Media URL must use https://.")
++    .optional()
++    .nullable(),
++  watermarkText: z.string().trim().max(60, "Watermark text must be 60 characters or less.").optional().nullable(),
++  scheduledAt: z
++    .string()
++    .datetime({ offset: true, message: "Scheduled time must be a valid ISO-8601 timestamp." })
++    .optional()
++    .nullable(),
++});
++
++export const updateDraftSchema = z
++  .object({
++    pageRecordId: z.string().trim().min(1).optional(),
++    title: z.string().trim().min(2).max(140).optional(),
++    caption: z.string().trim().max(5000).optional(),
++    format: z.enum(CONTENT_FORMATS).optional(),
++    mediaUrl: z
++      .string()
++      .trim()
++      .url("Media URL must be a valid URL.")
++      .refine((val) => val.startsWith("https://"), "Media URL must use https://.")
++      .optional()
++      .nullable(),
++    watermarkText: z.string().trim().max(60).optional().nullable(),
++    scheduledAt: z.string().datetime({ offset: true }).optional().nullable(),
++  })
++  .refine((obj) => Object.keys(obj).length > 0, {
++    message: "Provide at least one field to update.",
++  });
++
++export const watermarkOptionsSchema = z.object({
++  text: z.string().trim().min(1).max(60),
++  position: z.enum(WATERMARK_POSITIONS).default("bottom-right"),
++  opacity: z.number().min(0.1).max(1).default(0.75),
++});
++
++export const videoUploadMetadataSchema = z.object({
++  fileName: z.string().trim().min(1).max(200),
++  contentType: z.enum(ALLOWED_VIDEO_MIME_TYPES),
++  sizeBytes: z.number().int().positive().max(MAX_VIDEO_SIZE_BYTES),
++});
++
++export const deleteAccountSchema = z.object({
++  confirm: z.literal("DELETE MY NEXO ACCOUNT"),
++});
++
++export const publishRequestSchema = z.object({
++  draftId: z.string().trim().min(1),
++  confirmDestination: z.literal(true),
++  idempotencyKey: z.string().trim().min(8).max(128).optional(),
++});
+diff --git a/tests/security.test.ts b/tests/security.test.ts
+new file mode 100644
+index 0000000..92684f4
+--- /dev/null
++++ b/tests/security.test.ts
+@@ -0,0 +1,158 @@
++import assert from "node:assert/strict";
++import { createHmac, randomBytes } from "node:crypto";
++import { test } from "node:test";
++import { decryptMetaToken, encryptMetaToken } from "../src/lib/token-crypto";
++import {
++  redactMetaError,
++  verifyMetaSignedRequest,
++  verifyOAuthState,
++} from "../src/lib/meta";
++import {
++  createSessionToken,
++  shouldRotateSession,
++  verifySessionToken,
++} from "../src/lib/session-token";
++import {
++  buildPublishIdempotencyKey,
++  calculateRetryBackoffMs,
++  canTransitionPublishStatus,
++  getPublishingCapabilities,
++} from "../src/lib/publishing";
++import { checkRateLimit, resetRateLimitsForTest } from "../src/lib/rate-limit";
++import {
++  createDraftSchema,
++  deleteAccountSchema,
++  publishRequestSchema,
++  updateDraftSchema,
++} from "../src/lib/validation";
++
++// Set ephemeral test-only keys (never real secrets)
++process.env.META_TOKEN_ENCRYPTION_KEY = randomBytes(32).toString("base64");
++process.env.SESSION_SECRET = randomBytes(32).toString("hex");
++
++test("encryptMetaToken and decryptMetaToken roundtrip and reject tampering", () => {
++  const sample = "EAAG_test_page_token_12345";
++  const encrypted = encryptMetaToken(sample);
++  assert.notEqual(encrypted, sample);
++  assert.equal(encrypted.split(".").length, 3);
++  assert.equal(decryptMetaToken(encrypted), sample);
++
++  // Tamper with ciphertext
++  const parts = encrypted.split(".");
++  parts[2] = parts[2].slice(0, -1) + (parts[2].endsWith("A") ? "B" : "A");
++  assert.throws(() => decryptMetaToken(parts.join(".")));
++});
++
++test("session token lifecycle: create, verify, expire, rotate, reject tamper", () => {
++  const now = 1_760_000_000;
++  const { token, payload } = createSessionToken(
++    { id: "user_1", metaUserId: "meta_1", name: "Tester", email: "t@example.com" },
++    now,
++    3600,
++  );
++  const verified = verifySessionToken(token, now + 100);
++  assert.ok(verified);
++  assert.equal(verified.uid, "user_1");
++  assert.equal(verified.sid, payload.sid);
++
++  // Expired
++  assert.equal(verifySessionToken(token, now + 3601), null);
++
++  // Rotation check
++  assert.equal(shouldRotateSession(verified, now + 100), false);
++  assert.equal(shouldRotateSession(verified, now + 86_401), true);
++
++  // Tampered
++  const parts = token.split(".");
++  parts[1] = "AAAA" + parts[1].slice(4);
++  assert.equal(verifySessionToken(parts.join("."), now + 10), null);
++});
++
++test("verifyOAuthState enforces timing-safe equality and minimum length", () => {
++  const valid = randomBytes(32).toString("hex");
++  assert.equal(verifyOAuthState(valid, valid), true);
++  assert.equal(verifyOAuthState(valid, randomBytes(32).toString("hex")), false);
++  assert.equal(verifyOAuthState(null, valid), false);
++  assert.equal(verifyOAuthState("short", "short"), false);
++});
++
++test("verifyMetaSignedRequest accepts valid HMAC-SHA256 and rejects forged payload", () => {
++  const secret = "test_app_secret_only";
++  const payload = Buffer.from(
++    JSON.stringify({ user_id: "123456789", algorithm: "HMAC-SHA256", issued_at: 1760000000 }),
++  ).toString("base64url");
++  const sig = createHmac("sha256", secret).update(payload).digest("base64url");
++  const signedRequest = `${sig}.${payload}`;
++
++  const parsed = verifyMetaSignedRequest(signedRequest, secret);
++  assert.ok(parsed);
++  assert.equal(parsed.user_id, "123456789");
++
++  assert.equal(verifyMetaSignedRequest(signedRequest, "wrong_secret"), null);
++  assert.equal(verifyMetaSignedRequest(`bad.${payload}`, secret), null);
++  assert.equal(verifyMetaSignedRequest("malformed", secret), null);
++});
++
++test("redactMetaError strips sensitive query parameters", () => {
++  const raw = "Graph error https://graph.facebook.com/me?access_token=SECRET123&code=OAUTH999&client_secret=APPSEC";
++  const redacted = redactMetaError(raw);
++  assert.ok(!redacted.includes("SECRET123"));
++  assert.ok(!redacted.includes("OAUTH999"));
++  assert.ok(!redacted.includes("APPSEC"));
++});
++
++test("publishing state machine, idempotency, retry backoff, and capabilities", () => {
++  assert.equal(canTransitionPublishStatus("DRAFT", "SCHEDULED"), true);
++  assert.equal(canTransitionPublishStatus("DRAFT", "PUBLISHED"), false);
++  assert.equal(canTransitionPublishStatus("PUBLISHING", "PUBLISHED"), true);
++  assert.equal(canTransitionPublishStatus("PUBLISHED", "DRAFT"), false);
++
++  const keyA = buildPublishIdempotencyKey({ userId: "u1", draftId: "d1", pageRecordId: "p1" });
++  const keyB = buildPublishIdempotencyKey({ userId: "u1", draftId: "d1", pageRecordId: "p1" });
++  const keyC = buildPublishIdempotencyKey({ userId: "u2", draftId: "d1", pageRecordId: "p1" });
++  assert.equal(keyA, keyB);
++  assert.notEqual(keyA, keyC);
++
++  assert.equal(calculateRetryBackoffMs(0), 5_000);
++  assert.equal(calculateRetryBackoffMs(1), 10_000);
++  assert.equal(calculateRetryBackoffMs(2), 20_000);
++  assert.equal(calculateRetryBackoffMs(20), 300_000);
++
++  const disabled = getPublishingCapabilities(false);
++  assert.ok(disabled.every((c) => !c.enabled));
++});
++
++test("validation schemas reject invalid URLs, missing confirmation, and empty updates", () => {
++  assert.equal(
++    createDraftSchema.safeParse({
++      pageRecordId: "page_1",
++      title: "Launch video",
++      caption: "Hello world",
++      mediaUrl: "javascript:alert(1)",
++    }).success,
++    false,
++  );
++  assert.equal(
++    createDraftSchema.safeParse({
++      pageRecordId: "page_1",
++      title: "Launch video",
++      caption: "Hello world",
++      mediaUrl: "https://cdn.example.com/video.mp4",
++      format: "REEL",
++    }).success,
++    true,
++  );
++  assert.equal(updateDraftSchema.safeParse({}).success, false);
++  assert.equal(deleteAccountSchema.safeParse({ confirm: "yes" }).success, false);
++  assert.equal(deleteAccountSchema.safeParse({ confirm: "DELETE MY NEXO ACCOUNT" }).success, true);
++  assert.equal(publishRequestSchema.safeParse({ draftId: "d1", confirmDestination: false }).success, false);
++});
++
++test("rate limiter enforces threshold and resets after window", () => {
++  resetRateLimitsForTest();
++  const baseTime = 100_000;
++  assert.equal(checkRateLimit("test:ip", 2, 1000, baseTime).allowed, true);
++  assert.equal(checkRateLimit("test:ip", 2, 1000, baseTime + 10).allowed, true);
++  assert.equal(checkRateLimit("test:ip", 2, 1000, baseTime + 20).allowed, false);
++  assert.equal(checkRateLimit("test:ip", 2, 1000, baseTime + 1001).allowed, true);
++});
+diff --git a/tsconfig.json b/tsconfig.json
+index 0a7816f..222f8c2 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -35,6 +35,8 @@
+     ".next/types/**/*.ts"
+   ],
+   "exclude": [
+-    "node_modules"
++    "node_modules",
++    ".test-dist",
++    "tests"
+   ]
+ }
+\ No newline at end of file
+diff --git a/tsconfig.test.json b/tsconfig.test.json
+new file mode 100644
+index 0000000..aa08638
+--- /dev/null
++++ b/tsconfig.test.json
+@@ -0,0 +1,28 @@
++{
++  "compilerOptions": {
++    "target": "ES2022",
++    "module": "commonjs",
++    "moduleResolution": "node",
++    "rootDir": ".",
++    "outDir": ".test-dist",
++    "strict": true,
++    "esModuleInterop": true,
++    "skipLibCheck": true,
++    "resolveJsonModule": true,
++    "paths": {
++      "@/*": ["./src/*"]
++    }
++  },
++  "include": [
++    "src/lib/token-crypto.ts",
++    "src/lib/meta.ts",
++    "src/lib/session-token.ts",
++    "src/lib/rate-limit.ts",
++    "src/lib/publishing.ts",
++    "src/lib/validation.ts",
++    "src/lib/ai.ts",
++    "src/lib/storage.ts",
++    "tests/**/*.test.ts"
++  ],
++  "exclude": ["node_modules", ".next"]
++}
+-- 
+2.56.1
+
