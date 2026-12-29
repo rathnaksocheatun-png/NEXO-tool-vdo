@@ -84,10 +84,12 @@ export async function POST(request: NextRequest) {
         period: "day",
         since,
         until,
-        access_token: token,
       }).toString();
 
-      const response = await fetch(url, { cache: "no-store" });
+      const response = await fetch(url, {
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${token}` },
+      });
       const body = (await response.json().catch(() => ({}))) as InsightsResponse;
       if (!response.ok || body.error || !Array.isArray(body.data)) {
         throw new Error(redactMetaError(body.error?.message || "Meta Insights request failed"));
