@@ -26,7 +26,18 @@ export async function GET(request: NextRequest) {
   target.searchParams.set("redirect_uri", redirectUri);
   target.searchParams.set("response_type", "code");
   target.searchParams.set("state", state);
-  target.searchParams.set("scope", REQUIRED_META_SCOPES.join(","));
+
+  // Facebook Login for Business takes a configuration ID in place of scope.
+  const loginConfigId = process.env.META_LOGIN_CONFIG_ID?.trim();
+  if (loginConfigId && /^\d+$/.test(loginConfigId)) {
+    target.searchParams.set("config_id", loginConfigId);
+    target.searchParams.set("override_default_response_type", "true");
+  } else {
+    if (loginConfigId) {
+      console.warn("META_LOGIN_CONFIG_ID is invalid; ignoring");
+    }
+    target.searchParams.set("scope", REQUIRED_META_SCOPES.join(","));
+  }
 
   logAudit("OAUTH_START", { ip, outcome: "ok" });
 
