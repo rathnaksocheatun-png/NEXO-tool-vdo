@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "rootDir": ".",
+    "outDir": ".test-dist",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": [
+    "src/lib/token-crypto.ts",
+    "src/lib/meta.ts",
+    "src/lib/session-token.ts",
+    "src/lib/rate-limit.ts",
+    "src/lib/publishing.ts",
+    "src/lib/validation.ts",
+    "src/lib/ai.ts",
+    "src/lib/storage.ts",
+    "tests/**/*.test.ts"
+  ],
+  "exclude": ["node_modules", ".next"]
+}
+
