@@ -22,6 +22,7 @@
     "src/lib/validation.ts",
     "src/lib/ai.ts",
     "src/lib/storage.ts",
+    "src/lib/analytics.ts",
     "tests/**/*.test.ts"
   ],
   "exclude": ["node_modules", ".next"]
