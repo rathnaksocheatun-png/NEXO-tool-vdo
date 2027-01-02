@@ -406,11 +406,12 @@ export default function BuildPage() {
                         checked={selectedPageIds.includes(p.id)}
                         disabled={publishBusy || (!selectedPageIds.includes(p.id) && selectedPageIds.length >= 4)}
                         onChange={(event) => {
-                          if (event.target.checked && selectedPageIds.length >= 4) {
+                          const checked = event.target.checked;
+                          if (checked && selectedPageIds.length >= 4) {
                             setError("You can select up to 4 Pages at a time.");
                             return;
                           }
-                          setSelectedPageIds((current) => event.target.checked
+                          setSelectedPageIds((current) => checked
                             ? [...current.filter((id) => id !== p.id), p.id]
                             : current.filter((id) => id !== p.id));
                           setError("");
