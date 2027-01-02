@@ -279,7 +279,7 @@ export default function BuildPage() {
         </div>
       )}
 
-      <div className="build-layout" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 20 }}>
+      <div className="build-layout">
         <section className="panel">
           <div className="eyebrow" style={{ marginBottom: 12 }}>1. CONTENT IDEA GENERATOR</div>
           <form onSubmit={generate} style={{ display: "grid", gap: 16 }}>
