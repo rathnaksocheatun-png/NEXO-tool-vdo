@@ -137,8 +137,8 @@ export default function BuildPage() {
     if (selectedPageIds.length > 4) { setError("You can publish to up to 4 Pages at a time."); return; }
     if (editingId && selectedPageIds.length !== 1) { setError("An existing draft can be edited for one Page at a time. Start a new post to publish to multiple Pages."); return; }
     if (!caption.trim()) { setError("Add a caption before publishing."); return; }
-    if ((format === "PHOTO" || format === "VIDEO") && !mediaUrl) { setError("Upload your image or video first."); return; }
-    if (!["TEXT", "PHOTO", "VIDEO"].includes(format)) { setError("Quick Publish supports Text, Photo and Video for now."); return; }
+    if (["PHOTO", "VIDEO", "REEL"].includes(format) && !mediaUrl) { setError("Upload your image or video first."); return; }
+    if (!["TEXT", "PHOTO", "VIDEO", "REEL"].includes(format)) { setError("Quick Publish supports Text, Photo, Video, and Reel for now. Stories are not enabled yet."); return; }
 
     const selectedPages = pages.filter((item) => selectedPageIds.includes(item.id));
     if (selectedPages.length !== selectedPageIds.length) { setError("One or more selected Pages are no longer connected. Refresh and try again."); return; }
@@ -331,7 +331,7 @@ export default function BuildPage() {
                   <option value="PHOTO">Photo Post</option>
                   <option value="VIDEO">Video Post</option>
                   <option value="REEL">Reel</option>
-                  <option value="STORY">Story</option>
+                  <option value="STORY" disabled>Story (Coming soon)</option>
                 </select>
               </label>
               <label>
@@ -489,7 +489,7 @@ export default function BuildPage() {
                 />
               </label>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <button className="button" disabled={publishBusy || uploading || selectedPageIds.length === 0 || !caption.trim() || ((format === "PHOTO" || format === "VIDEO") && !mediaUrl)}>
+                <button className="button" disabled={publishBusy || uploading || selectedPageIds.length === 0 || !caption.trim() || (["PHOTO", "VIDEO", "REEL"].includes(format) && !mediaUrl)}>
                   {publishBusy ? "Publishing…" : selectedPageIds.length > 1 ? `Publish to ${selectedPageIds.length} Pages` : "Publish Now"}
                 </button>
                 {editingId && (
@@ -504,7 +504,7 @@ export default function BuildPage() {
                 )}
               </div>
               <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
-                Upload a photo/video or write a text post, add a caption, then tap Publish Now. No manual Save Draft step is needed. For personal use, keep this app in Development Mode and make sure your Facebook account has an app role and the connected Page grants the required publishing permissions. Reels and Stories require separate publishing flows.
+                Upload a photo/video or write a text post, add a caption, then tap Publish Now. Reels use a separate Meta upload flow; Stories are not enabled yet. For personal use, keep this app in Development Mode and make sure your Facebook account has an app role and the connected Page grants the required publishing permissions.
               </p>
             </form>
           )}
@@ -533,7 +533,7 @@ export default function BuildPage() {
                     {d.metaPostId ? <><br />Meta Post ID: {d.metaPostId}</> : null}
                   </p>
                   <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-                    {["TEXT", "PHOTO", "VIDEO"].includes(d.format) && (
+                    {["TEXT", "PHOTO", "VIDEO", "REEL"].includes(d.format) && (
                       <button
                         type="button"
                         onClick={() => void publishDraft(d.id)}
