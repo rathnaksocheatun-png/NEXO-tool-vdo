@@ -101,7 +101,7 @@ export async function POST(request: NextRequest) {
     "X-Amz-SignedHeaders": "content-type;host",
   };
   const canonicalQuery = Object.entries(query)
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([k, v]) => `${awsEncode(k)}=${awsEncode(v)}`)
     .join("&");
   const newline = String.fromCharCode(10);
