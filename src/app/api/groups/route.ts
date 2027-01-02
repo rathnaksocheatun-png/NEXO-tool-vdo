@@ -19,7 +19,7 @@ function normalizeGroups(value: unknown): GroupItem[] | null {
     if (url) {
       try {
         const parsed = new URL(url);
-        if (parsed.protocol !== "https:" || !/(^|\\.)facebook\\.com$/i.test(parsed.hostname)) return null;
+        if (parsed.protocol !== "https:" || !/(^|\.)facebook\.com$/i.test(parsed.hostname)) return null;
       } catch { return null; }
     }
     result.push({ id: index + 1, name: name || `Facebook Group ${index + 1}`, url });
