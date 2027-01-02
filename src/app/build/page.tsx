@@ -47,6 +47,7 @@ export default function BuildPage() {
   const [mediaUrl, setMediaUrl] = useState("");
   const [uploading, setUploading] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
+  const [publishBusy, setPublishBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -160,6 +161,32 @@ export default function BuildPage() {
       setError(err instanceof Error ? err.message : "Save failed");
     } finally {
       setSaveBusy(false);
+    }
+  }
+
+  async function publishDraft() {
+    if (!editingId) {
+      setError("Save this draft first, then you can publish it.");
+      return;
+    }
+    if (!window.confirm("Publish this post to the selected Facebook Page now? This action cannot be undone.")) return;
+    setPublishBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const r = await fetch("/api/publish", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ draftId: editingId, confirmDestination: true, idempotencyKey: crypto.randomUUID() }),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || "Facebook publishing failed.");
+      setMessage(`Published successfully to ${data.pageName || "Facebook Page"}. Post ID: ${data.postId}`);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Facebook publishing failed.");
+    } finally {
+      setPublishBusy(false);
     }
   }
 
@@ -408,6 +435,17 @@ export default function BuildPage() {
                 {editingId && (
                   <button
                     type="button"
+                    className="button"
+                    onClick={() => void publishDraft()}
+                    disabled={publishBusy || uploading || saveBusy || !["TEXT", "PHOTO", "VIDEO"].includes(format)}
+                    style={{ background: "linear-gradient(135deg, #16a34a, #0d9488)", color: "#fff" }}
+                  >
+                    {publishBusy ? "Publishing…" : "Publish Now ↗"}
+                  </button>
+                )}
+                {editingId && (
+                  <button
+                    type="button"
                     onClick={resetDraftForm}
                     className="pill"
                     style={{ background: "transparent", cursor: "pointer", borderColor: "var(--line)", color: "var(--muted)" }}
@@ -417,7 +455,7 @@ export default function BuildPage() {
                 )}
               </div>
               <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
-                Drafts are never auto-published. Uploading saves media to your configured storage; publishing to Facebook remains a separate step and requires Meta approval and the publishing worker.
+                Save your draft first, then use Publish Now to post Text, Photo, or Video directly to the selected Facebook Page. Live publishing stays locked until Meta App Review is approved and META_PUBLISHING_ENABLED is enabled. Reels and Stories require separate publishing flows.
               </p>
             </form>
           )}
