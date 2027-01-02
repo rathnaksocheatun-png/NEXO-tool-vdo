@@ -45,6 +45,7 @@ export default function BuildPage() {
   const [caption, setCaption] = useState("");
   const [watermarkText, setWatermarkText] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
+  const [uploading, setUploading] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -103,6 +104,29 @@ export default function BuildPage() {
       setError(err instanceof Error ? err.message : "Request failed");
     } finally {
       setAiBusy(false);
+    }
+  }
+
+  async function uploadMedia(file?: File) {
+    if (!file) return;
+    setUploading(true);
+    setError("");
+    setMessage("");
+    try {
+      const isImage = file.type.startsWith("image/");
+      if (format === "PHOTO" && !isImage) throw new Error("Photo Post requires an image file.");
+      if ((format === "VIDEO" || format === "REEL") && !file.type.startsWith("video/")) throw new Error("Choose a video file for this format.");
+      const signResponse = await fetch("/api/media/upload-url", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fileName: file.name, contentType: file.type, sizeBytes: file.size }) });
+      const signed = await signResponse.json();
+      if (!signResponse.ok) throw new Error(signed.error || "Could not prepare upload.");
+      const putResponse = await fetch(signed.uploadUrl, { method: "PUT", headers: signed.headers, body: file });
+      if (!putResponse.ok) throw new Error("Upload failed. Check the storage bucket CORS settings and try again.");
+      setMediaUrl(signed.mediaUrl);
+      setMessage("Media uploaded successfully. Save the draft to keep it with your post.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed.");
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -337,16 +361,36 @@ export default function BuildPage() {
                   style={inputStyle}
                 />
               </label>
-              <label>
-                Media URL (optional — HTTPS link only; direct file upload is not enabled yet)
-                <input
-                  type="url"
-                  value={mediaUrl}
-                  onChange={(e) => setMediaUrl(e.target.value)}
-                  placeholder="https://your-private-storage.example/media.jpg"
-                  style={inputStyle}
-                />
-              </label>
+              {format !== "TEXT" && (
+                <div>
+                  <label>
+                    Upload {format === "PHOTO" ? "Image" : format === "STORY" ? "Image or Video" : "Video"}
+                    <input
+                      key={format}
+                      type="file"
+                      accept={format === "PHOTO" ? "image/jpeg,image/png,image/webp,image/gif" : format === "STORY" ? "image/*,video/mp4,video/quicktime,video/webm" : "video/mp4,video/quicktime,video/webm"}
+                      disabled={uploading}
+                      onChange={(e) => void uploadMedia(e.target.files?.[0])}
+                      style={{ ...inputStyle, padding: 10 }}
+                    />
+                  </label>
+                  <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>Images up to 15 MB; videos up to 250 MB.</p>
+                  {uploading && <p role="status" className="muted">Uploading media… please keep this page open.</p>}
+                  {mediaUrl && (
+                    <div style={{ marginTop: 12, padding: 12, border: "1px solid var(--line)", borderRadius: 12 }}>
+                      {mediaUrl.toLowerCase().includes(".jpg") || mediaUrl.toLowerCase().includes(".jpeg") || mediaUrl.toLowerCase().includes(".png") || mediaUrl.toLowerCase().includes(".webp") || mediaUrl.toLowerCase().includes(".gif") ? (
+                        <img src={mediaUrl} alt="Uploaded media preview" style={{ display: "block", maxWidth: "100%", maxHeight: 220, borderRadius: 8, objectFit: "contain" }} />
+                      ) : (
+                        <video src={mediaUrl} controls playsInline style={{ display: "block", maxWidth: "100%", maxHeight: 240, borderRadius: 8 }} />
+                      )}
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 8 }}>
+                        <span className="muted" style={{ fontSize: 12 }}>Media uploaded and ready to save</span>
+                        <button type="button" className="pill" onClick={() => setMediaUrl("")} style={{ background: "transparent", cursor: "pointer" }}>Remove</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               <label>
                 Watermark text (metadata only — rendering disabled)
                 <input
@@ -358,7 +402,7 @@ export default function BuildPage() {
                 />
               </label>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <button className="button" disabled={saveBusy || !pageRecordId || title.trim().length < 2}>
+                <button className="button" disabled={saveBusy || uploading || !pageRecordId || title.trim().length < 2}>
                   {saveBusy ? "Saving…" : editingId ? "Update draft" : "Save draft"}
                 </button>
                 {editingId && (
@@ -373,7 +417,7 @@ export default function BuildPage() {
                 )}
               </div>
               <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
-                Drafts are never auto-published. Direct photo/video uploads and live publishing remain disabled until private storage, the media pipeline, Meta App Review, and the publishing worker are configured.
+                Drafts are never auto-published. Uploading saves media to your configured storage; publishing to Facebook remains a separate step and requires Meta approval and the publishing worker.
               </p>
             </form>
           )}
