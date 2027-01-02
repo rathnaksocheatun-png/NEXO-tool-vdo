@@ -37,7 +37,7 @@ export async function GET() {
     return NextResponse.json({
       status: "no_data",
       snapshots: [],
-      note: "No analytics snapshots recorded yet. Automated Meta Insights ingestion requires read_insights / pages_read_engagement approval (and note Meta's 2026 move from reach/impressions to media views/viewers).",
+      note: "No analytics snapshots recorded yet. Use Sync Insights on a connected Page. Meta requires read_insights, pages_read_engagement, the Page ANALYZE task, and a Page with at least 100 likes.",
     });
   }
 
