@@ -91,6 +91,122 @@ async function publishReel(params: {
   };
 }
 
+
+async function publishStory(params: {
+  pageId: string;
+  accessToken: string;
+  mediaUrl: string;
+}) {
+  const { pageId, accessToken, mediaUrl } = params;
+  const graphBase = getMetaGraphBaseUrl();
+  const pathname = new URL(mediaUrl).pathname.toLowerCase();
+  const extension = pathname.split(".").pop() || "";
+  const isPhoto = ["jpg", "jpeg", "png", "gif"].includes(extension);
+
+  if (isPhoto) {
+    const uploadParams = new URLSearchParams({
+      access_token: accessToken,
+      url: mediaUrl,
+      published: "false",
+    });
+    const uploadResponse = await fetch(
+      `${graphBase}/${encodeURIComponent(pageId)}/photos`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: uploadParams.toString(),
+        cache: "no-store",
+        signal: AbortSignal.timeout(120_000),
+      },
+    );
+    const uploadResult = (await uploadResponse.json().catch(() => ({}))) as GraphPublishResult;
+    if (!uploadResponse.ok || uploadResult.error || !uploadResult.id) {
+      throw new Error(redactMetaError(uploadResult.error?.message || "Meta could not upload the Story photo."));
+    }
+
+    const storyParams = new URLSearchParams({
+      access_token: accessToken,
+      photo_id: uploadResult.id,
+    });
+    const storyResponse = await fetch(
+      `${graphBase}/${encodeURIComponent(pageId)}/photo_stories`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: storyParams.toString(),
+        cache: "no-store",
+        signal: AbortSignal.timeout(120_000),
+      },
+    );
+    const storyResult = (await storyResponse.json().catch(() => ({}))) as GraphPublishResult;
+    if (!storyResponse.ok || storyResult.error || !(storyResult.post_id || storyResult.id || storyResult.success)) {
+      throw new Error(redactMetaError(storyResult.error?.message || "Meta could not publish the photo Story."));
+    }
+    return { postId: storyResult.post_id || storyResult.id || uploadResult.id };
+  }
+
+  if (!["mp4", "mov"].includes(extension)) {
+    throw new Error("Facebook Stories support JPEG, PNG, GIF, MP4, or MOV media. Upload a supported file again.");
+  }
+
+  const startParams = new URLSearchParams({
+    access_token: accessToken,
+    upload_phase: "start",
+  });
+  const startResponse = await fetch(
+    `${graphBase}/${encodeURIComponent(pageId)}/video_stories`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: startParams.toString(),
+      cache: "no-store",
+      signal: AbortSignal.timeout(120_000),
+    },
+  );
+  const startResult = (await startResponse.json().catch(() => ({}))) as GraphPublishResult;
+  if (!startResponse.ok || startResult.error || !startResult.video_id) {
+    throw new Error(redactMetaError(startResult.error?.message || "Meta could not start the video Story upload."));
+  }
+
+  const uploadUrl = startResult.upload_url ||
+    `https://rupload.facebook.com/video-upload/${getMetaGraphApiVersion()}/${encodeURIComponent(startResult.video_id)}`;
+  const uploadResponse = await fetch(uploadUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `OAuth ${accessToken}`,
+      file_url: mediaUrl,
+      "User-Agent": "NEXO",
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(120_000),
+  });
+  const uploadResult = (await uploadResponse.json().catch(() => ({}))) as GraphPublishResult;
+  if (!uploadResponse.ok || uploadResult.error || uploadResult.success === false) {
+    throw new Error(redactMetaError(uploadResult.error?.message || "Meta could not fetch the hosted Story video."));
+  }
+
+  const finishParams = new URLSearchParams({
+    access_token: accessToken,
+    video_id: startResult.video_id,
+    upload_phase: "finish",
+  });
+  const finishResponse = await fetch(
+    `${graphBase}/${encodeURIComponent(pageId)}/video_stories`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: finishParams.toString(),
+      cache: "no-store",
+      signal: AbortSignal.timeout(120_000),
+    },
+  );
+  const finishResult = (await finishResponse.json().catch(() => ({}))) as GraphPublishResult;
+  if (!finishResponse.ok || finishResult.error || !(finishResult.post_id || finishResult.id || finishResult.success)) {
+    throw new Error(redactMetaError(finishResult.error?.message || "Meta could not finish publishing the video Story."));
+  }
+  return { postId: finishResult.post_id || finishResult.id || startResult.video_id };
+}
+
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
   if (!verifySameOrigin(request)) {
@@ -132,10 +248,10 @@ export async function POST(request: NextRequest) {
     scheduledAt: draft.scheduledAt?.toISOString() ?? null,
   });
 
-  if (!["TEXT", "PHOTO", "VIDEO", "REEL"].includes(draft.format)) {
-    return NextResponse.json({ error: "Publish Now currently supports Text, Photo, Video, and Reel posts. Stories are not enabled yet." }, { status: 422 });
+  if (!["TEXT", "PHOTO", "VIDEO", "REEL", "STORY"].includes(draft.format)) {
+    return NextResponse.json({ error: "Unsupported publishing format." }, { status: 422 });
   }
-  if (!draft.caption.trim()) return NextResponse.json({ error: "Add a caption before publishing." }, { status: 400 });
+  if (draft.format !== "STORY" && !draft.caption.trim()) return NextResponse.json({ error: "Add a caption before publishing." }, { status: 400 });
 
   const storage = getStorageStatus();
   if (draft.format !== "TEXT" && (!storage.configured || !draft.mediaUrl)) {
@@ -159,7 +275,10 @@ export async function POST(request: NextRequest) {
   try {
     const accessToken = decryptMetaToken(draft.page.accessTokenEnc);
     let postId: string;
-    if (draft.format === "REEL") {
+    if (draft.format === "STORY") {
+      const story = await publishStory({ pageId: draft.page.pageId, accessToken, mediaUrl: draft.mediaUrl! });
+      postId = story.postId;
+    } else if (draft.format === "REEL") {
       const reel = await publishReel({
         pageId: draft.page.pageId,
         accessToken,

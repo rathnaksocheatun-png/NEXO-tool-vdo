@@ -118,6 +118,9 @@ export default function BuildPage() {
       const isImage = file.type.startsWith("image/");
       if (format === "PHOTO" && !isImage) throw new Error("Photo Post requires an image file.");
       if ((format === "VIDEO" || format === "REEL") && !file.type.startsWith("video/")) throw new Error("Choose a video file for this format.");
+      if (format === "STORY" && !isImage && !["video/mp4", "video/quicktime"].includes(file.type)) throw new Error("Story video must be MP4 or MOV.");
+      if (format === "STORY" && isImage && !["image/jpeg", "image/png", "image/gif"].includes(file.type)) throw new Error("Story photo must be JPEG, PNG, or GIF.");
+      if (format === "STORY" && isImage && file.size > 10 * 1024 * 1024) throw new Error("Facebook Story photos must be 10 MB or smaller.");
       const signResponse = await fetch("/api/media/upload-url", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fileName: file.name, contentType: file.type, sizeBytes: file.size }) });
       const signed = await signResponse.json();
       if (!signResponse.ok) throw new Error(signed.error || "Could not prepare upload.");
@@ -136,9 +139,9 @@ export default function BuildPage() {
     if (selectedPageIds.length === 0) { setError("Select at least one Facebook Page."); return; }
     if (selectedPageIds.length > 4) { setError("You can publish to up to 4 Pages at a time."); return; }
     if (editingId && selectedPageIds.length !== 1) { setError("An existing draft can be edited for one Page at a time. Start a new post to publish to multiple Pages."); return; }
-    if (!caption.trim()) { setError("Add a caption before publishing."); return; }
+    if (format !== "STORY" && !caption.trim()) { setError("Add a caption before publishing."); return; }
     if (["PHOTO", "VIDEO", "REEL"].includes(format) && !mediaUrl) { setError("Upload your image or video first."); return; }
-    if (!["TEXT", "PHOTO", "VIDEO", "REEL"].includes(format)) { setError("Quick Publish supports Text, Photo, Video, and Reel for now. Stories are not enabled yet."); return; }
+    if (!["TEXT", "PHOTO", "VIDEO", "REEL", "STORY"].includes(format)) { setError("Choose a supported publishing format."); return; }
 
     const selectedPages = pages.filter((item) => selectedPageIds.includes(item.id));
     if (selectedPages.length !== selectedPageIds.length) { setError("One or more selected Pages are no longer connected. Refresh and try again."); return; }
@@ -331,7 +334,7 @@ export default function BuildPage() {
                   <option value="PHOTO">Photo Post</option>
                   <option value="VIDEO">Video Post</option>
                   <option value="REEL">Reel</option>
-                  <option value="STORY" disabled>Story (Coming soon)</option>
+                  <option value="STORY">Facebook Story (Photo or Video)</option>
                 </select>
               </label>
               <label>
@@ -451,11 +454,11 @@ export default function BuildPage() {
               {format !== "TEXT" && (
                 <div>
                   <label>
-                    Upload {format === "PHOTO" ? "Image" : format === "STORY" ? "Image or Video" : "Video"}
+                    Upload {format === "PHOTO" ? "Image" : format === "STORY" ? "Story Photo or Video" : "Video"}
                     <input
                       key={format}
                       type="file"
-                      accept={format === "PHOTO" ? "image/jpeg,image/png,image/webp,image/gif" : format === "STORY" ? "image/*,video/mp4,video/quicktime,video/webm" : "video/mp4,video/quicktime,video/webm"}
+                      accept={format === "PHOTO" ? "image/jpeg,image/png,image/webp,image/gif" : format === "STORY" ? "image/jpeg,image/png,image/gif,video/mp4,video/quicktime" : "video/mp4,video/quicktime,video/webm"}
                       disabled={uploading}
                       onChange={(e) => void uploadMedia(e.target.files?.[0])}
                       style={{ ...inputStyle, padding: 10 }}
@@ -489,7 +492,7 @@ export default function BuildPage() {
                 />
               </label>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <button className="button" disabled={publishBusy || uploading || selectedPageIds.length === 0 || !caption.trim() || (["PHOTO", "VIDEO", "REEL"].includes(format) && !mediaUrl)}>
+                <button className="button" disabled={publishBusy || uploading || selectedPageIds.length === 0 || (format !== "STORY" && !caption.trim()) || (format !== "TEXT" && !mediaUrl)}>
                   {publishBusy ? "Publishing…" : selectedPageIds.length > 1 ? `Publish to ${selectedPageIds.length} Pages` : "Publish Now"}
                 </button>
                 {editingId && (
@@ -504,7 +507,7 @@ export default function BuildPage() {
                 )}
               </div>
               <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
-                Upload a photo/video or write a text post, add a caption, then tap Publish Now. Reels use a separate Meta upload flow; Stories are not enabled yet. For personal use, keep this app in Development Mode and make sure your Facebook account has an app role and the connected Page grants the required publishing permissions.
+                Upload a photo/video or write a text post, then tap Publish Now. Facebook Stories use separate photo and video upload flows; Story captions are not sent by Meta. Story videos must be 3–60 seconds and vertical format is recommended. For personal use, keep this app in Development Mode and make sure your Facebook account has an app role and the connected Page grants the required publishing permissions.
               </p>
             </form>
           )}
