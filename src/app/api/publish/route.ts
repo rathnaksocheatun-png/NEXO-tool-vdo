@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { logAudit } from "@/lib/audit";
 import { verifySameOrigin } from "@/lib/csrf";
-import { getMetaGraphBaseUrl, isMetaPublishingEnabled, redactMetaError } from "@/lib/meta";
+import { getMetaGraphBaseUrl, redactMetaError } from "@/lib/meta";
 import { decryptMetaToken } from "@/lib/token-crypto";
 import { prisma } from "@/lib/prisma";
 import { buildPublishIdempotencyKey } from "@/lib/publishing";
@@ -54,15 +54,6 @@ export async function POST(request: NextRequest) {
     userId: user.id, draftId: draft.id, pageRecordId: draft.pageRecordId,
     scheduledAt: draft.scheduledAt?.toISOString() ?? null,
   });
-
-  if (!isMetaPublishingEnabled()) {
-    logAudit("PUBLISH_ATTEMPT_BLOCKED", { userId: user.id, ip, outcome: "denied", meta: { draftId: draft.id, reason: "publishing_disabled" } });
-    return NextResponse.json({
-      error: "Facebook publishing is locked until Meta App Review is approved and META_PUBLISHING_ENABLED is set to true.",
-      status: "approval_required",
-      idempotencyKey,
-    }, { status: 503 });
-  }
 
   if (!["TEXT", "PHOTO", "VIDEO"].includes(draft.format)) {
     return NextResponse.json({ error: "Publish Now currently supports Text, Photo, and Video posts. Reels and Stories need their own publishing flow." }, { status: 422 });
