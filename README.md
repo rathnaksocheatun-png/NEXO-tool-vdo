@@ -12,7 +12,7 @@ NEXO is a Next.js App Router + TypeScript + Prisma/PostgreSQL SaaS for managing 
 - **Security controls**: Same-origin CSRF verification on state-changing routes, sliding-window rate limiting, structured secret-redacted JSON audit logging, strict Zod validation, and automated unit/security tests (`npm test`).
 - **Data deletion**: Executable self-service account deletion (`POST /api/account/delete` on `/data-deletion`) using a Prisma transaction that removes only the authenticated user's records, plus Meta's HMAC-SHA256 `signed_request` Data Deletion callback (`POST /api/meta/data-deletion`).
 
-### Safely disabled / awaiting external setup or Meta approval
+### Features with remaining external requirements or work
 - **Quick publishing**: `POST /api/publish` supports Text, Photo, and Video posts for authenticated users who hold an app role while the Meta app is in Development Mode. It verifies authentication, Page ownership, CSRF, explicit destination confirmation, and a valid Page token. Meta App Review is required before opening the app to users who do not hold an app role. Reels and Stories remain disabled until their separate publishing flows are implemented and verified.
 - **Video upload & private storage**: Enabled when `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` are configured with an HTTPS S3-compatible endpoint. Large media files are never stored on the application container filesystem.
 - **Watermark rendering/transcoding**: Disabled until `WATERMARK_WORKER_URL` and object storage are configured.
@@ -21,7 +21,7 @@ NEXO is a Next.js App Router + TypeScript + Prisma/PostgreSQL SaaS for managing 
 
 ## Meta App Review & permissions
 
-NEXO requests the minimum required permissions for Page discovery and publishing:
+NEXO requests the permissions needed for Page discovery, publishing, and Page Insights:
 - `pages_show_list`
 - `pages_read_engagement`
 - `pages_manage_posts`
