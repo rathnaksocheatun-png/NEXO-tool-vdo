@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAiProviderConfigured } from "@/lib/ai";
-import { getMetaGraphApiVersion, isMetaOAuthConfigured, isMetaPublishingEnabled } from "@/lib/meta";
+import { getMetaGraphApiVersion, isMetaOAuthConfigured } from "@/lib/meta";
 import { getPublishingCapabilities } from "@/lib/publishing";
 import { isSessionConfigured } from "@/lib/session";
 import { getStorageStatus } from "@/lib/storage";
@@ -8,8 +8,10 @@ import { getStorageStatus } from "@/lib/storage";
 export const runtime = "nodejs";
 
 export async function GET() {
-  const publishingEnabled = isMetaPublishingEnabled();
   const storage = getStorageStatus();
+  // Personal-use publishing is available to app-role users without an App Review gate.
+  // This reports configuration readiness; the publish route still checks the user, Page token, and media ownership.
+  const publishingEnabled = isMetaOAuthConfigured() && storage.configured;
   const aiProviderConfigured = isAiProviderConfigured();
 
   return NextResponse.json({
@@ -26,7 +28,7 @@ export async function GET() {
     publishingEnabled,
     publishingCapabilities: getPublishingCapabilities(publishingEnabled),
     notice: publishingEnabled
-      ? "Publishing flag is enabled. Individual formats still depend on Meta permissions and storage configuration."
-      : "Publishing remains disabled until Meta OAuth, permissions, App Review, and storage are verified.",
+      ? "Text, photo, and video publishing are configured for authenticated app-role users. Each Page still needs a valid token and publishing permissions."
+      : "Publishing setup needs Meta OAuth and private object storage. App Review is only needed for users outside the app roles.",
   });
 }
