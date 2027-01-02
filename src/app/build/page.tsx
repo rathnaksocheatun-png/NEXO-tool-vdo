@@ -46,7 +46,6 @@ export default function BuildPage() {
   const [watermarkText, setWatermarkText] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [saveBusy, setSaveBusy] = useState(false);
   const [publishBusy, setPublishBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -123,7 +122,7 @@ export default function BuildPage() {
       const putResponse = await fetch(signed.uploadUrl, { method: "PUT", headers: signed.headers, body: file });
       if (!putResponse.ok) throw new Error("Upload failed. Check the storage bucket CORS settings and try again.");
       setMediaUrl(signed.mediaUrl);
-      setMessage("Media uploaded successfully. Save the draft to keep it with your post.");
+      setMessage("Upload complete. Your Publish button is ready below.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
@@ -131,36 +130,44 @@ export default function BuildPage() {
     }
   }
 
-  async function saveDraft(e: React.FormEvent) {
-    e.preventDefault();
-    setSaveBusy(true);
-    setError("");
-    setMessage("");
+  async function quickPublish() {
+    if (!pageRecordId) { setError("Connect or select a Facebook Page first."); return; }
+    if (!caption.trim()) { setError("Add a caption before publishing."); return; }
+    if ((format === "PHOTO" || format === "VIDEO") && !mediaUrl) { setError("Upload your image or video first."); return; }
+    if (!["TEXT", "PHOTO", "VIDEO"].includes(format)) { setError("Quick Publish supports Text, Photo and Video for now."); return; }
+    const page = pages.find((item) => item.id === pageRecordId);
+    if (!window.confirm(`Publish this ${format.toLowerCase()} post to ${page?.name || "your selected Facebook Page"} now?`)) return;
+    setPublishBusy(true); setError(""); setMessage("");
     try {
       const payload = {
         pageRecordId,
-        title,
-        caption,
+        title: (title.trim() || caption.trim().slice(0, 100) || "Quick post").slice(0, 140),
+        caption: caption.trim(),
         format,
         mediaUrl: mediaUrl.trim() || null,
         watermarkText: watermarkText.trim() || null,
       };
-      const url = editingId ? `/api/drafts/${editingId}` : "/api/drafts";
-      const method = editingId ? "PATCH" : "POST";
-      const r = await fetch(url, {
-        method,
+      const draftResponse = await fetch(editingId ? `/api/drafts/${editingId}` : "/api/drafts", {
+        method: editingId ? "PATCH" : "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.error || "Could not save draft");
-      setMessage(editingId ? "Draft updated." : "Draft saved to your account.");
-      setEditingId(data.draft.id);
+      const draftData = await draftResponse.json();
+      if (!draftResponse.ok || !draftData.draft?.id) throw new Error(draftData.error || "Could not prepare the post.");
+      const publishResponse = await fetch("/api/publish", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ draftId: draftData.draft.id, confirmDestination: true, idempotencyKey: crypto.randomUUID() }),
+      });
+      const result = await publishResponse.json();
+      if (!publishResponse.ok) throw new Error(result.error || "Facebook publishing failed.");
+      setMessage(`Published successfully to ${result.pageName || page?.name || "Facebook Page"}.`);
+      setEditingId(null); setTitle(""); setCaption(""); setMediaUrl(""); setWatermarkText(""); setSuggestion("");
       await loadWorkspace();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      setError(err instanceof Error ? err.message : "Facebook publishing failed.");
     } finally {
-      setSaveBusy(false);
+      setPublishBusy(false);
     }
   }
 
@@ -257,7 +264,7 @@ export default function BuildPage() {
         <div>
           <div className="eyebrow">NEXO BUILD STUDIO</div>
           <h1>Build your next<br />Facebook post.</h1>
-          <p className="muted">Create Text, Photo, Video, Reel, or Story drafts for your connected Facebook Page. Drafts stay private until you explicitly publish them.</p>
+          <p className="muted">Create Text, Photo, Video, Reel, or Story drafts for your connected Facebook Page. Publish directly to your connected Facebook Page without a manual Save Draft step.</p>
         </div>
       </section>
 
@@ -336,7 +343,7 @@ export default function BuildPage() {
 
         <section className="panel">
           <div className="eyebrow" style={{ marginBottom: 12 }}>
-            2. {editingId ? "EDIT SAVED DRAFT" : "SAVE DRAFT TO ACCOUNT"}
+            2. QUICK PUBLISH
           </div>
 
           {authenticated === false ? (
@@ -358,7 +365,7 @@ export default function BuildPage() {
               </a>
             </div>
           ) : (
-            <form onSubmit={saveDraft} style={{ display: "grid", gap: 14 }}>
+            <form onSubmit={(event) => { event.preventDefault(); void quickPublish(); }} style={{ display: "grid", gap: 14 }}>
               <label>
                 Target Facebook Page
                 <select required value={pageRecordId} onChange={(e) => setPageRecordId(e.target.value)} style={inputStyle}>
@@ -368,10 +375,8 @@ export default function BuildPage() {
                 </select>
               </label>
               <label>
-                Draft Title
+                Post title (optional)
                 <input
-                  required
-                  minLength={2}
                   maxLength={140}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -413,7 +418,7 @@ export default function BuildPage() {
                         <video src={mediaUrl} controls playsInline style={{ display: "block", maxWidth: "100%", maxHeight: 240, borderRadius: 8 }} />
                       )}
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 8 }}>
-                        <span className="muted" style={{ fontSize: 12 }}>Media uploaded and ready to save</span>
+                        <span className="muted" style={{ fontSize: 12 }}>Media uploaded and ready to publish</span>
                         <button type="button" className="pill" onClick={() => setMediaUrl("")} style={{ background: "transparent", cursor: "pointer" }}>Remove</button>
                       </div>
                     </div>
@@ -431,15 +436,15 @@ export default function BuildPage() {
                 />
               </label>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <button className="button" disabled={saveBusy || uploading || !pageRecordId || title.trim().length < 2}>
-                  {saveBusy ? "Saving…" : editingId ? "Update draft" : "Save draft"}
+                <button className="button" disabled={publishBusy || uploading || !pageRecordId || !caption.trim() || ((format === "PHOTO" || format === "VIDEO") && !mediaUrl)}>
+                  {publishBusy ? "Publishing…" : "Publish Now"}
                 </button>
                 {editingId && (
                   <button
                     type="button"
                     className="button"
                     onClick={() => void publishDraft(editingId!)}
-                    disabled={publishBusy || uploading || saveBusy || !["TEXT", "PHOTO", "VIDEO"].includes(format)}
+                    disabled={publishBusy || uploading || !["TEXT", "PHOTO", "VIDEO"].includes(format)}
                     style={{ background: "linear-gradient(135deg, #16a34a, #0d9488)", color: "#fff" }}
                   >
                     {publishBusy ? "Publishing…" : "Publish Now ↗"}
@@ -457,7 +462,7 @@ export default function BuildPage() {
                 )}
               </div>
               <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
-                Save your draft first, then use Publish Now to post Text, Photo, or Video directly to the selected Facebook Page. For personal use, keep this app in Development Mode and make sure your Facebook account has an app role and the connected Page grants the required publishing permissions. Reels and Stories require separate publishing flows.
+                Upload a photo/video or write a text post, add a caption, then tap Publish Now. No manual Save Draft step is needed. For personal use, keep this app in Development Mode and make sure your Facebook account has an app role and the connected Page grants the required publishing permissions. Reels and Stories require separate publishing flows.
               </p>
             </form>
           )}
