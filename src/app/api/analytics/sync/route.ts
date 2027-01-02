@@ -1,9 +1,9 @@
-"import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { verifySameOrigin } from "@/lib/csrf";
 import { decryptMetaToken } from "@/lib/token-crypto";
 import { getMetaGraphBaseUrl, redactMetaError } from "@/lib/meta";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { getAuthenticatedUser } from "@/lib/session";
 
 export const runtime = "nodejs";
@@ -31,7 +31,6 @@ function dateKey(value: string | undefined): string | null {
 }
 
 export async function POST(request: NextRequest) {
-  const ip = getClientIp(request);
   if (!verifySameOrigin(request)) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
