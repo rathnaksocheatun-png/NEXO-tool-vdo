@@ -29,11 +29,11 @@ export async function POST(request: NextRequest) {
     const candidates = [
       html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i)?.[1],
       html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i)?.[1],
-      html.match(/<title[^>]*>([^<]+)<\\/title>/i)?.[1],
+      html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1],
     ];
     const raw = candidates.find(Boolean);
     if (!raw) throw new Error("Facebook did not provide a public Group name.");
-    const name = raw.replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\\s*\\|\\s*Facebook.*$/i, "").trim().slice(0, 120);
+    const name = raw.replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s*\|\s*Facebook.*$/i, "").trim().slice(0, 120);
     if (!name) throw new Error("Facebook did not provide a public Group name.");
     return NextResponse.json({ name });
   } catch (error) {
