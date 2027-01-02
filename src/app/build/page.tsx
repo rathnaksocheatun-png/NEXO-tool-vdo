@@ -90,7 +90,7 @@ export default function BuildPage() {
       const r = await fetch("/api/phase5/ai-suggest", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ topic, format: format === "TEXT" || format === "PHOTO" ? "VIDEO" : format, language }),
+        body: JSON.stringify({ topic, format, language }),
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || "Could not generate draft");
