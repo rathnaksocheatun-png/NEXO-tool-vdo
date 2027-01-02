@@ -13,8 +13,8 @@ NEXO is a Next.js App Router + TypeScript + Prisma/PostgreSQL SaaS for managing 
 - **Data deletion**: Executable self-service account deletion (`POST /api/account/delete` on `/data-deletion`) using a Prisma transaction that removes only the authenticated user's records, plus Meta's HMAC-SHA256 `signed_request` Data Deletion callback (`POST /api/meta/data-deletion`).
 
 ### Safely disabled / awaiting external setup or Meta approval
-- **Live video publishing & scheduled worker**: `POST /api/publish` verifies auth, ownership, CSRF, and explicit confirmation, then returns `503 approval_required` until `META_PUBLISHING_ENABLED=true`, private object storage is configured, and a background publishing worker is deployed. Reels and Stories publishing remain disabled pending Meta App Review and media pipeline verification.
-- **Video upload & private storage**: Disabled until `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` are configured. Large media files are never stored on the application container filesystem.
+- **Quick publishing**: `POST /api/publish` supports Text, Photo, and Video posts for authenticated users who hold an app role while the Meta app is in Development Mode. It verifies authentication, Page ownership, CSRF, explicit destination confirmation, and a valid Page token. Meta App Review is required before opening the app to users who do not hold an app role. Reels and Stories remain disabled until their separate publishing flows are implemented and verified.
+- **Video upload & private storage**: Enabled when `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` are configured with an HTTPS S3-compatible endpoint. Large media files are never stored on the application container filesystem.
 - **Watermark rendering/transcoding**: Disabled until `WATERMARK_WORKER_URL` and object storage are configured.
 - **Automated Meta analytics ingestion**: `GET /api/analytics` returns only real stored `AnalyticsSnapshot` records owned by the user, or honest `no_pages` / `no_data` status. Note Meta's 2026 transition from reach/impressions to media views/viewers in Page Insights.
 - **Legal/operator details**: Replace the contact placeholder in `/privacy` and `/data-deletion` with the verified legal operator details before public App Review submission.
@@ -39,7 +39,7 @@ While in **Development Mode**, Standard Access works only for users holding a ro
 
 ## Deployment
 
-Railway builds from `Dockerfile` and checks `/api/health`. Required production environment variable names (values stored in Railway only): `APP_URL`, `DATABASE_URL`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, `META_TOKEN_ENCRYPTION_KEY`. Optional: `SESSION_SECRET`, `META_GRAPH_API_VERSION`, `META_PUBLISHING_ENABLED`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `WATERMARK_WORKER_URL`.
+Railway builds from `Dockerfile` and checks `/api/health`. Required production environment variable names (values stored in Railway only): `APP_URL`, `DATABASE_URL`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, `META_TOKEN_ENCRYPTION_KEY`. Optional: `SESSION_SECRET`, `META_GRAPH_API_VERSION`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_URL_STYLE`, `WATERMARK_WORKER_URL`.
 
 
 ## Meta Webhooks
