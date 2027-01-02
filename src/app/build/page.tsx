@@ -361,16 +361,36 @@ export default function BuildPage() {
                   style={inputStyle}
                 />
               </label>
-              <label>
-                Media URL (optional — HTTPS link only; direct file upload is not enabled yet)
-                <input
-                  type="url"
-                  value={mediaUrl}
-                  onChange={(e) => setMediaUrl(e.target.value)}
-                  placeholder="https://your-private-storage.example/media.jpg"
-                  style={inputStyle}
-                />
-              </label>
+              {format !== "TEXT" && (
+                <div>
+                  <label>
+                    Upload {format === "PHOTO" ? "Image" : format === "STORY" ? "Image or Video" : "Video"}
+                    <input
+                      key={format}
+                      type="file"
+                      accept={format === "PHOTO" ? "image/jpeg,image/png,image/webp,image/gif" : format === "STORY" ? "image/*,video/mp4,video/quicktime,video/webm" : "video/mp4,video/quicktime,video/webm"}
+                      disabled={uploading}
+                      onChange={(e) => void uploadMedia(e.target.files?.[0])}
+                      style={{ ...inputStyle, padding: 10 }}
+                    />
+                  </label>
+                  <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>Images up to 15 MB; videos up to 250 MB.</p>
+                  {uploading && <p role="status" className="muted">Uploading media… please keep this page open.</p>}
+                  {mediaUrl && (
+                    <div style={{ marginTop: 12, padding: 12, border: "1px solid var(--line)", borderRadius: 12 }}>
+                      {mediaUrl.toLowerCase().includes(".jpg") || mediaUrl.toLowerCase().includes(".jpeg") || mediaUrl.toLowerCase().includes(".png") || mediaUrl.toLowerCase().includes(".webp") || mediaUrl.toLowerCase().includes(".gif") ? (
+                        <img src={mediaUrl} alt="Uploaded media preview" style={{ display: "block", maxWidth: "100%", maxHeight: 220, borderRadius: 8, objectFit: "contain" }} />
+                      ) : (
+                        <video src={mediaUrl} controls playsInline style={{ display: "block", maxWidth: "100%", maxHeight: 240, borderRadius: 8 }} />
+                      )}
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginTop: 8 }}>
+                        <span className="muted" style={{ fontSize: 12 }}>Media uploaded and ready to save</span>
+                        <button type="button" className="pill" onClick={() => setMediaUrl("")} style={{ background: "transparent", cursor: "pointer" }}>Remove</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               <label>
                 Watermark text (metadata only — rendering disabled)
                 <input
@@ -382,7 +402,7 @@ export default function BuildPage() {
                 />
               </label>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <button className="button" disabled={saveBusy || !pageRecordId || title.trim().length < 2}>
+                <button className="button" disabled={saveBusy || uploading || !pageRecordId || title.trim().length < 2}>
                   {saveBusy ? "Saving…" : editingId ? "Update draft" : "Save draft"}
                 </button>
                 {editingId && (
@@ -397,7 +417,7 @@ export default function BuildPage() {
                 )}
               </div>
               <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
-                Drafts are never auto-published. Direct photo/video uploads and live publishing remain disabled until private storage, the media pipeline, Meta App Review, and the publishing worker are configured.
+                Drafts are never auto-published. Uploading saves media to your configured storage; publishing to Facebook remains a separate step and requires Meta approval and the publishing worker.
               </p>
             </form>
           )}
