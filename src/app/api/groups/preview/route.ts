@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
   let url: URL;
   try {
     url = new URL(body.url);
-    if (url.protocol !== "https:" || !/(^|\\.)facebook\\.com$/i.test(url.hostname) || !url.pathname.startsWith("/groups/")) throw new Error("Invalid Facebook Group URL.");
+    if (url.protocol !== "https:" || !/(^|\.)facebook\.com$/i.test(url.hostname) || !url.pathname.startsWith("/groups/")) throw new Error("Invalid Facebook Group URL.");
   } catch {
     return NextResponse.json({ error: "Use a valid https://www.facebook.com/groups/... link." }, { status: 400 });
   }
