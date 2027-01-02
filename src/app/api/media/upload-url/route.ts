@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { verifySameOrigin } from "@/lib/csrf";
 import { getAuthenticatedUser } from "@/lib/session";
@@ -106,7 +106,7 @@ export async function POST(request: NextRequest) {
     .join("&");
   const canonicalHeaders = `content-type:${contentType}\\nhost:${host}\\n`;
   const canonicalRequest = ["PUT", canonicalUri, canonicalQuery, canonicalHeaders, "content-type;host", "UNSIGNED-PAYLOAD"].join("\\n");
-  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, createHmac("sha256", "").update(canonicalRequest).digest("hex")].join("\\n");
+  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, createHash("sha256").update(canonicalRequest).digest("hex")].join("\\n");
   const signature = hmac(signingKey(secretKey, dateStamp, region), stringToSign, "hex") as string;
   const uploadUrl = new URL(`${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`, endpoint.origin).toString();
   const mediaUrl = `${publicBase.replace(/\\/$/, "")}/${key.split("/").map(awsEncode).join("/")}`;
