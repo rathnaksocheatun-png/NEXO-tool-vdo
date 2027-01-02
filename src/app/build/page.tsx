@@ -164,12 +164,14 @@ export default function BuildPage() {
     }
   }
 
-  async function publishDraft() {
-    if (!editingId) {
+  async function publishDraft(draftId: string) {
+    if (!draftId) {
       setError("Save this draft first, then you can publish it.");
       return;
     }
-    if (!window.confirm("Publish this post to the selected Facebook Page now? This action cannot be undone.")) return;
+    const selectedDraft = drafts.find((draft) => draft.id === draftId);
+    const destination = selectedDraft?.page.name || "the selected Facebook Page";
+    if (!window.confirm(`Publish this saved post to ${destination} now? This action cannot be undone.`)) return;
     setPublishBusy(true);
     setError("");
     setMessage("");
@@ -177,7 +179,7 @@ export default function BuildPage() {
       const r = await fetch("/api/publish", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ draftId: editingId, confirmDestination: true, idempotencyKey: crypto.randomUUID() }),
+        body: JSON.stringify({ draftId, confirmDestination: true, idempotencyKey: crypto.randomUUID() }),
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || "Facebook publishing failed.");
@@ -436,7 +438,7 @@ export default function BuildPage() {
                   <button
                     type="button"
                     className="button"
-                    onClick={() => void publishDraft()}
+                    onClick={() => void publishDraft(editingId!)}
                     disabled={publishBusy || uploading || saveBusy || !["TEXT", "PHOTO", "VIDEO"].includes(format)}
                     style={{ background: "linear-gradient(135deg, #16a34a, #0d9488)", color: "#fff" }}
                   >
@@ -483,7 +485,22 @@ export default function BuildPage() {
                     Updated: {new Date(d.updatedAt).toLocaleString()}
                     {d.metaPostId ? <><br />Meta Post ID: {d.metaPostId}</> : null}
                   </p>
-                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                  <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                    {["TEXT", "PHOTO", "VIDEO"].includes(d.format) && (
+                      <button
+                        type="button"
+                        onClick={() => void publishDraft(d.id)}
+                        className="button"
+                        disabled={publishBusy || !["DRAFT", "FAILED"].includes(d.status)}
+                        style={{
+                          background: d.status === "PUBLISHED" ? "#334155" : "linear-gradient(135deg, #16a34a, #0d9488)",
+                          color: "#fff",
+                          opacity: !["DRAFT", "FAILED"].includes(d.status) ? 0.65 : 1,
+                        }}
+                      >
+                        {publishBusy && d.status === "PUBLISHING" ? "Publishing…" : d.status === "PUBLISHED" ? "Published ✓" : d.status === "PUBLISHING" ? "Publishing…" : "Publish Now ↗"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => reopenDraft(d)}
