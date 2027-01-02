@@ -455,7 +455,7 @@ export default function BuildPage() {
                 )}
               </div>
               <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
-                Save your draft first, then use Publish Now to post Text, Photo, or Video directly to the selected Facebook Page. Live publishing stays locked until Meta App Review is approved and META_PUBLISHING_ENABLED is enabled. Reels and Stories require separate publishing flows.
+                Save your draft first, then use Publish Now to post Text, Photo, or Video directly to the selected Facebook Page. For personal use, keep this app in Development Mode and make sure your Facebook account has an app role and the connected Page grants the required publishing permissions. Reels and Stories require separate publishing flows.
               </p>
             </form>
           )}
