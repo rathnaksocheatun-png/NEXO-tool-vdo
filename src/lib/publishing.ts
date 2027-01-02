@@ -49,7 +49,7 @@ export type PublishingCapabilityStatus = {
 export function getPublishingCapabilities(publishingEnabled: boolean): PublishingCapabilityStatus[] {
   if (!publishingEnabled) {
     const reason =
-      "Disabled until Meta App Review approves pages_manage_posts, storage is configured, and META_PUBLISHING_ENABLED=true is verified.";
+      "Configure Meta OAuth and secure private object storage. Each connected Page must also have a valid publishing token.";
     return [
       { format: "VIDEO", enabled: false, reason },
       { format: "REEL", enabled: false, reason },
@@ -58,7 +58,7 @@ export function getPublishingCapabilities(publishingEnabled: boolean): Publishin
   }
 
   return [
-    { format: "VIDEO", enabled: true, reason: "Requires verified Page access token and object storage URL." },
+    { format: "VIDEO", enabled: true, reason: "Ready when the connected Page token has publishing permission and the uploaded media URL is publicly readable by Meta." },
     { format: "REEL", enabled: false, reason: "Not enabled yet: 3-phase /{page-id}/video_reels worker requires approval and media pipeline verification." },
     { format: "STORY", enabled: false, reason: "Not enabled yet: Page Stories publishing requires verified Meta approval and media pipeline." },
   ];
