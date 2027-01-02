@@ -13,7 +13,6 @@ export default function GroupsPage() {
   const [addingGroup, setAddingGroup] = useState(false);
   const [queueIndex, setQueueIndex] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
@@ -47,7 +46,7 @@ export default function GroupsPage() {
     let parsed: URL;
     try {
       parsed = new URL(value);
-      if (parsed.protocol !== "https:" || !/(^|\\.)facebook\\.com$/i.test(parsed.hostname) || !parsed.pathname.startsWith("/groups/")) throw new Error();
+      if (parsed.protocol !== "https:" || !/(^|\.)facebook\.com$/i.test(parsed.hostname) || !parsed.pathname.startsWith("/groups/")) throw new Error();
     } catch {
       setError("Use a valid Facebook Group link, such as https://www.facebook.com/groups/123456/");
       return;
@@ -116,7 +115,7 @@ export default function GroupsPage() {
         <div>
           <div className="eyebrow">NEXO GROUP MANAGER</div>
           <h1>Your 30 Facebook Groups.</h1>
-          <p className="muted" style={{ maxWidth: 720, lineHeight: 1.7 }}>Save your Groups to your NEXO account, paste many links at once, then open selected Groups one by one to share manually.</p>
+          <p className="muted" style={{ maxWidth: 720, lineHeight: 1.7 }}>Add each Facebook Group with one link, select its button, then open selected Groups one by one to share manually.</p>
         </div>
       </section>
       {error && <div role="alert" className="panel" style={{ borderColor: "#713d3d", color: "#ffb8b8", marginBottom: 16 }}>{error}</div>}
@@ -207,7 +206,7 @@ export default function GroupsPage() {
       <section className="section panel">
         <div className="eyebrow">05 / TELEGRAM BOT LINK</div>
         <h2 style={{ margin: "8px 0" }}>Add Groups from Telegram</h2>
-        <p className="muted" style={{ lineHeight: 1.6, marginBottom: 0 }}>The website now stores your 30 Groups in your NEXO account. Telegram Bot pairing can be connected next; it requires a Telegram Bot token and a one-time secure pairing code. Facebook may block public Group-name lookup for private Groups, so manual name entry will remain available.</p>
+        <p className="muted" style={{ lineHeight: 1.6, marginBottom: 0 }}>The website now stores your 30 Groups in your NEXO account. Telegram Bot pairing can be connected next; it requires a Telegram Bot token and a one-time secure pairing code. Facebook may block public Group-name lookup for private Groups; those links are still saved with a default Group label.</p>
       </section>
       <footer className="footer"><a href="/dashboard" style={{ color: "var(--muted)" }}>Back to Dashboard</a></footer>
     </main>
