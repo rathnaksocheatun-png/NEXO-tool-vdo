@@ -59,8 +59,8 @@ export function getPublishingCapabilities(publishingEnabled: boolean): Publishin
 
   return [
     { format: "VIDEO", enabled: true, reason: "Ready when the connected Page token has publishing permission and the uploaded media URL is publicly readable by Meta." },
-    { format: "REEL", enabled: false, reason: "Not enabled yet: 3-phase /{page-id}/video_reels worker requires approval and media pipeline verification." },
-    { format: "STORY", enabled: false, reason: "Not enabled yet: Page Stories publishing requires verified Meta approval and media pipeline." },
+    { format: "REEL", enabled: true, reason: "Uses Meta's START → hosted upload → FINISH Reel flow. The connected Page token must have publishing permission and Meta must be able to read the uploaded video URL." },
+    { format: "STORY", enabled: false, reason: "Not enabled yet: Page Stories use separate photo/video endpoints and require a dedicated verified upload flow." },
   ];
 }
 
