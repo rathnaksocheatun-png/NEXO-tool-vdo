@@ -2,7 +2,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { verifySameOrigin } from "@/lib/csrf";
 import { getAuthenticatedUser } from "@/lib/session";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -44,7 +44,6 @@ export async function POST(request: NextRequest) {
   const user = await getAuthenticatedUser();
   if (!user) return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
 
-  const ip = getClientIp(request);
   if (!checkRateLimit(`media-upload-url:${user.id}`, 30, 60_000).allowed) {
     return NextResponse.json({ error: "Too many upload requests. Please wait a moment." }, { status: 429 });
   }
@@ -84,15 +83,25 @@ export async function POST(request: NextRequest) {
   if (endpoint.protocol !== "https:") {
     return NextResponse.json({ error: "S3_ENDPOINT must use HTTPS." }, { status: 500 });
   }
+  const urlStyle = process.env.S3_URL_STYLE?.trim() || "path";
+  if (urlStyle !== "path" && urlStyle !== "virtual-host") {
+    return NextResponse.json({ error: "S3_URL_STYLE must be path or virtual-host." }, { status: 500 });
+  }
+  const storageOrigin = urlStyle === "virtual-host"
+    ? `${endpoint.protocol}//${bucket}.${endpoint.host}`
+    : endpoint.origin;
 
   const key = `users/${user.id}/${randomUUID()}.${extension}`;
   const now = new Date();
   const amzDate = now.toISOString().slice(0, 19).replaceAll("-", "").replaceAll(":", "") + "Z";
   const dateStamp = amzDate.slice(0, 8);
   const scope = `${dateStamp}/${region}/s3/aws4_request`;
-  const host = endpoint.host;
+  const host = new URL(storageOrigin).host;
   const endpointPath = endpoint.pathname.endsWith("/") ? endpoint.pathname.slice(0, -1) : endpoint.pathname;
-  const canonicalUri = `${endpointPath}/${awsEncode(bucket)}/${key.split("/").map(awsEncode).join("/")}`;
+  const objectPath = urlStyle === "virtual-host"
+    ? `${endpointPath}/${key.split("/").map(awsEncode).join("/")}`
+    : `${endpointPath}/${awsEncode(bucket)}/${key.split("/").map(awsEncode).join("/")}`;
+  const canonicalUri = objectPath;
   const query: Record<string, string> = {
     "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
     "X-Amz-Credential": `${accessKey}/${scope}`,
@@ -109,7 +118,7 @@ export async function POST(request: NextRequest) {
   const canonicalRequest = ["PUT", canonicalUri, canonicalQuery, canonicalHeaders, "content-type;host", "UNSIGNED-PAYLOAD"].join(newline);
   const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, createHash("sha256").update(canonicalRequest).digest("hex")].join(newline);
   const signature = hmac(signingKey(secretKey, dateStamp, region), stringToSign, "hex") as string;
-  const uploadUrl = new URL(`${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`, endpoint.origin).toString();
+  const uploadUrl = new URL(`${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`, storageOrigin).toString();
 
   const readQuery: Record<string, string> = {
     "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
@@ -126,7 +135,7 @@ export async function POST(request: NextRequest) {
   const readCanonicalRequest = ["GET", canonicalUri, readCanonicalQuery, readCanonicalHeaders, "host", "UNSIGNED-PAYLOAD"].join(newline);
   const readStringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, createHash("sha256").update(readCanonicalRequest).digest("hex")].join(newline);
   const readSignature = hmac(signingKey(secretKey, dateStamp, region), readStringToSign, "hex") as string;
-  const mediaUrl = new URL(`${canonicalUri}?${readCanonicalQuery}&X-Amz-Signature=${readSignature}`, endpoint.origin).toString();
+  const mediaUrl = new URL(`${canonicalUri}?${readCanonicalQuery}&X-Amz-Signature=${readSignature}`, storageOrigin).toString();
 
   return NextResponse.json({
     uploadUrl,
