@@ -16,7 +16,6 @@ export default function GroupsPage() {
   const [caption, setCaption] = useState("");
   const [queueIndex, setQueueIndex] = useState(0);
   const [saved, setSaved] = useState(false);
-  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     try {
@@ -28,7 +27,6 @@ export default function GroupsPage() {
     } catch {
       // Ignore invalid local mock data and keep the starter list.
     }
-    setReady(true);
   }, []);
 
   const selectedGroups = useMemo(
