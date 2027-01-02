@@ -9,13 +9,13 @@ export default function GroupsPage() {
   const [groups, setGroups] = useState<GroupItem[]>(STARTER);
   const [selected, setSelected] = useState<number[]>([]);
   const [caption, setCaption] = useState("");
-  const [bulkLinks, setBulkLinks] = useState("");
+  const [groupLink, setGroupLink] = useState("");
+  const [addingGroup, setAddingGroup] = useState(false);
   const [queueIndex, setQueueIndex] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [namingId, setNamingId] = useState<number | null>(null);
+
 
   useEffect(() => {
     let active = true;
@@ -35,45 +35,60 @@ export default function GroupsPage() {
   const missingLinks = selectedGroups.length - queue.length;
   const currentGroup = queue[queueIndex] ?? null;
 
-  function updateGroup(id: number, field: "name" | "url", value: string) {
-    setGroups((current) => current.map((group) => group.id === id ? { ...group, [field]: value } : group));
+  function toggleGroup(id: number) {
+    if (!groups.find((group) => group.id === id)?.url) return;
+    setSelected((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   }
 
-  function applyBulkLinks() {
-    const links = bulkLinks.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 30);
-    if (!links.length) { setError("Paste one Facebook Group URL per line first."); return; }
-    setGroups((current) => current.map((group, index) => {
-      const url = links[index] ?? group.url;
-      return { ...group, url, name: url && !group.url ? `Facebook Group ${group.id}` : group.name };
-    }));
-    setBulkLinks("");
-    setError("");
-    setStatus(`Added ${links.length} Group link(s). Tap Save Groups to sync them to your account.`);
-  }
-
-  async function saveGroups() {
-    setSaving(true); setError(""); setStatus("");
+  async function addGroup() {
+    const value = groupLink.trim();
+    if (!value) { setError("Paste a Facebook Group link first."); return; }
+    let parsed: URL;
     try {
-      const response = await fetch("/api/groups", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ groups }) });
+      parsed = new URL(value);
+      if (parsed.protocol !== "https:" || !/(^|\.)facebook\.com$/i.test(parsed.hostname) || !parsed.pathname.startsWith("/groups/")) throw new Error();
+    } catch {
+      setError("Use a valid Facebook Group link, such as https://www.facebook.com/groups/123456/");
+      return;
+    }
+    const slot = groups.find((group) => !group.url);
+    if (!slot) { setError("Your 30 Group slots are full. Remove a Group before adding another."); return; }
+
+    setAddingGroup(true); setError(""); setStatus("");
+    let name = `Facebook Group ${slot.id}`;
+    let nameDetected = false;
+    try {
+      const preview = await fetch("/api/groups/preview", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: parsed.toString() }),
+      });
+      const previewData = await preview.json();
+      if (preview.ok && typeof previewData.name === "string" && previewData.name.trim()) {
+        name = previewData.name.trim();
+        nameDetected = true;
+      }
+    } catch {
+      // A private Group link can still be saved without public name metadata.
+    }
+
+    const nextGroups = groups.map((group) => group.id === slot.id ? { ...group, name, url: parsed.toString() } : group);
+    try {
+      const response = await fetch("/api/groups", {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ groups: nextGroups }),
+      });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not save Groups.");
-      setStatus("Saved to your NEXO account. Your list will be available on other devices too.");
+      if (!response.ok) throw new Error(data.error || "Could not add this Group.");
+      setGroups(nextGroups);
+      setGroupLink("");
+      setStatus(nameDetected
+        ? `Added “${name}” to Group ${slot.id} and saved it to your account.`
+        : `Added the link to Group ${slot.id} and saved it. Facebook did not reveal its name, so the Group button uses a default label.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save Groups.");
-    } finally { setSaving(false); }
-  }
-
-  async function autoName(group: GroupItem) {
-    if (!group.url.trim()) { setError(`Add the Group ${group.id} URL first.`); return; }
-    setNamingId(group.id); setError(""); setStatus("");
-    try {
-      const response = await fetch("/api/groups/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: group.url }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Facebook did not provide a public Group name. You can type it manually.");
-      updateGroup(group.id, "name", data.name);
-      setStatus(`Group ${group.id} name detected: ${data.name}`);
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not detect Group name."); }
-    finally { setNamingId(null); }
+      setError(err instanceof Error ? err.message : "Could not save this Group.");
+    } finally {
+      setAddingGroup(false);
+    }
   }
 
   async function copyCaption() {
@@ -100,18 +115,27 @@ export default function GroupsPage() {
         <div>
           <div className="eyebrow">NEXO GROUP MANAGER</div>
           <h1>Your 30 Facebook Groups.</h1>
-          <p className="muted" style={{ maxWidth: 720, lineHeight: 1.7 }}>Save your Groups to your NEXO account, paste many links at once, then open selected Groups one by one to share manually.</p>
+          <p className="muted" style={{ maxWidth: 720, lineHeight: 1.7 }}>Add each Facebook Group with one link, select its button, then open selected Groups one by one to share manually.</p>
         </div>
       </section>
       {error && <div role="alert" className="panel" style={{ borderColor: "#713d3d", color: "#ffb8b8", marginBottom: 16 }}>{error}</div>}
       {status && <div role="status" className="panel" style={{ borderColor: "#35523a", marginBottom: 16 }}>{status}</div>}
 
       <section className="panel">
-        <div className="eyebrow">01 / BULK ADD</div>
-        <h2 style={{ margin: "8px 0" }}>Paste Group links</h2>
-        <p className="muted" style={{ fontSize: 13 }}>Paste up to 30 Facebook Group URLs, one per line. They will fill Group 1, Group 2, and so on.</p>
-        <textarea value={bulkLinks} onChange={(event) => setBulkLinks(event.target.value)} rows={5} placeholder={"https://www.facebook.com/groups/123...\nhttps://www.facebook.com/groups/456..."} style={{ display: "block", width: "100%", padding: 12, borderRadius: 10, border: "1px solid var(--line)", background: "#080d0a", color: "var(--white)" }} />
-        <button type="button" className="button" onClick={applyBulkLinks} style={{ marginTop: 10 }}>Fill Group rows</button>
+        <div className="eyebrow">01 / ADD GROUP</div>
+        <h2 style={{ margin: "8px 0" }}>Paste a Group link</h2>
+        <p className="muted" style={{ fontSize: 13 }}>Paste one Facebook Group URL and tap Add now. NEXO will try to detect its name, add it to the next empty Group button, and save automatically.</p>
+        <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
+          <input type="url" value={groupLink}
+            onChange={(event) => setGroupLink(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Enter") void addGroup(); }}
+            placeholder="https://www.facebook.com/groups/..."
+            aria-label="Facebook Group link"
+            style={{ flex: "1 1 240px", minWidth: 0, padding: 12, borderRadius: 10, border: "1px solid var(--line)", background: "#080d0a", color: "var(--white)" }} />
+          <button type="button" className="button" onClick={() => void addGroup()} disabled={addingGroup || loading || !groupLink.trim()}>
+            {addingGroup ? "Adding…" : "Add now"}
+          </button>
+        </div>
       </section>
 
       <section className="section panel">
@@ -121,24 +145,32 @@ export default function GroupsPage() {
         </div>
         {loading ? <p className="muted">Loading your saved Group list…</p> : (
           <div style={{ display: "grid", gap: 9, marginTop: 14 }}>
-            {groups.map((group) => (
-              <div key={group.id} style={{ display: "grid", gridTemplateColumns: "28px minmax(0, 1fr)", gap: 9, padding: 10, border: "1px solid var(--line)", borderRadius: 11, background: selected.includes(group.id) ? "#142219" : "#0b100e" }}>
-                <input type="checkbox" aria-label={`Select Group ${group.id}`} checked={selected.includes(group.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, group.id] : current.filter((id) => id !== group.id))} style={{ width: 19, height: 19, marginTop: 10, accentColor: "var(--green)" }} />
-                <div style={{ minWidth: 0, display: "grid", gap: 7 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <strong style={{ minWidth: 70 }}>Group {group.id}</strong>
-                    <input aria-label={`Group ${group.id} name`} value={group.name} onChange={(event) => updateGroup(group.id, "name", event.target.value)} placeholder="Group name" style={{ minWidth: 0, flex: 1, padding: 9, borderRadius: 8, border: "1px solid var(--line)", background: "#080d0a", color: "var(--white)" }} />
-                  </div>
-                  <input aria-label={`Group ${group.id} URL`} type="url" value={group.url} onChange={(event) => updateGroup(group.id, "url", event.target.value)} placeholder="Paste Facebook Group link" style={{ width: "100%", boxSizing: "border-box", padding: 9, borderRadius: 8, border: "1px solid var(--line)", background: "#080d0a", color: "var(--white)" }} />
-                  <button type="button" className="pill" disabled={namingId === group.id || !group.url} onClick={() => void autoName(group)} style={{ justifySelf: "start", background: "transparent", cursor: "pointer" }}>{namingId === group.id ? "Checking…" : "Detect Group name"}</button>
-                </div>
-              </div>
-            ))}
+            {groups.map((group) => {
+              const isSelected = selected.includes(group.id);
+              const hasLink = Boolean(group.url);
+              return (
+                <button key={group.id} type="button" disabled={!hasLink} aria-pressed={isSelected}
+                  onClick={() => toggleGroup(group.id)}
+                  style={{
+                    width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
+                    padding: 13, textAlign: "left", border: `1px solid ${isSelected ? "var(--green)" : "var(--line)"}`,
+                    borderRadius: 11, background: isSelected ? "#142219" : "#0b100e",
+                    color: "var(--white)", cursor: hasLink ? "pointer" : "default", opacity: hasLink ? 1 : 0.55,
+                  }}>
+                  <span style={{ minWidth: 0, display: "grid", gap: 4 }}>
+                    <strong style={{ overflowWrap: "anywhere" }}>Group {group.id} · {hasLink ? group.name : "Waiting for link"}</strong>
+                    {hasLink && <span className="muted" style={{ fontSize: 11, overflowWrap: "anywhere" }}>{group.url}</span>}
+                  </span>
+                  <span className="pill" style={{ flexShrink: 0, background: isSelected ? "var(--green)" : "transparent", color: isSelected ? "#07110a" : "var(--muted)" }}>
+                    {isSelected ? "Selected ✓" : hasLink ? "Select" : "Empty"}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
         <div style={{ display: "flex", gap: 9, flexWrap: "wrap", marginTop: 15 }}>
-          <button type="button" className="button" onClick={() => void saveGroups()} disabled={saving || loading}>{saving ? "Saving…" : "Save Groups to Account"}</button>
-          <button type="button" className="pill" onClick={() => setSelected(groups.filter((g) => g.url).map((g) => g.id))} style={{ background: "transparent" }}>Select all with links</button>
+          <button type="button" className="pill" onClick={() => setSelected(groups.filter((group) => group.url).map((group) => group.id))} style={{ background: "transparent" }}>Select all with links</button>
           <button type="button" className="pill" onClick={() => setSelected([])} style={{ background: "transparent" }}>Clear selection</button>
         </div>
       </section>
@@ -174,7 +206,7 @@ export default function GroupsPage() {
       <section className="section panel">
         <div className="eyebrow">05 / TELEGRAM BOT LINK</div>
         <h2 style={{ margin: "8px 0" }}>Add Groups from Telegram</h2>
-        <p className="muted" style={{ lineHeight: 1.6, marginBottom: 0 }}>The website now stores your 30 Groups in your NEXO account. Telegram Bot pairing can be connected next; it requires a Telegram Bot token and a one-time secure pairing code. Facebook may block public Group-name lookup for private Groups, so manual name entry will remain available.</p>
+        <p className="muted" style={{ lineHeight: 1.6, marginBottom: 0 }}>The website now stores your 30 Groups in your NEXO account. Telegram Bot pairing can be connected next; it requires a Telegram Bot token and a one-time secure pairing code. Facebook may block public Group-name lookup for private Groups; those links are still saved with a default Group label.</p>
       </section>
       <footer className="footer"><a href="/dashboard" style={{ color: "var(--muted)" }}>Back to Dashboard</a></footer>
     </main>
