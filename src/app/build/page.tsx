@@ -46,7 +46,6 @@ export default function BuildPage() {
   const [watermarkText, setWatermarkText] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [saveBusy, setSaveBusy] = useState(false);
   const [publishBusy, setPublishBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -376,10 +375,8 @@ export default function BuildPage() {
                 </select>
               </label>
               <label>
-                Draft Title
+                Post title (optional)
                 <input
-                  required
-                  minLength={2}
                   maxLength={140}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -447,7 +444,7 @@ export default function BuildPage() {
                     type="button"
                     className="button"
                     onClick={() => void publishDraft(editingId!)}
-                    disabled={publishBusy || uploading || saveBusy || !["TEXT", "PHOTO", "VIDEO"].includes(format)}
+                    disabled={publishBusy || uploading || !["TEXT", "PHOTO", "VIDEO"].includes(format)}
                     style={{ background: "linear-gradient(135deg, #16a34a, #0d9488)", color: "#fff" }}
                   >
                     {publishBusy ? "Publishing…" : "Publish Now ↗"}
