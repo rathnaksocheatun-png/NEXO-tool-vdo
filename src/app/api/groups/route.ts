@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifySameOrigin } from "@/lib/csrf";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { getAuthenticatedUser } from "@/lib/session";
 
 export const runtime = "nodejs";
@@ -44,7 +44,6 @@ export async function PUT(request: NextRequest) {
   if (!verifySameOrigin(request)) return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   const user = await getAuthenticatedUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  const ip = getClientIp(request);
   if (!checkRateLimit(`groups-save:${user.id}`, 20, 60_000).allowed) return NextResponse.json({ error: "Too many requests. Try again shortly." }, { status: 429 });
   const body = await request.json().catch(() => null) as { groups?: unknown } | null;
   const groups = normalizeGroups(body?.groups);
