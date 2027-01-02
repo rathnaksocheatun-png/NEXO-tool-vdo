@@ -209,8 +209,8 @@ function DashboardInner() {
         </div>
         <div className="panel">
           <div className="status">LIVE PUBLISHING</div>
-          <div className="metric" style={{ fontSize: 22 }}>{health?.publishingEnabled ? "Gated" : "Disabled"}</div>
-          <div className="muted" style={{ fontSize: 13 }}>Approval &amp; storage required</div>
+          <div className="metric" style={{ fontSize: 22 }}>{health?.publishingEnabled ? "Enabled" : "Disabled"}</div>
+          <div className="muted" style={{ fontSize: 13 }}>Meta permissions &amp; storage checks</div>
         </div>
       </section>
 
