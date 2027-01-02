@@ -275,7 +275,10 @@ export async function POST(request: NextRequest) {
   try {
     const accessToken = decryptMetaToken(draft.page.accessTokenEnc);
     let postId: string;
-    if (draft.format === "STORY") {\n      const story = await publishStory({ pageId: draft.page.pageId, accessToken, mediaUrl: draft.mediaUrl! });\n      postId = story.postId;\n    } else if (draft.format === "REEL") {
+    if (draft.format === "STORY") {
+      const story = await publishStory({ pageId: draft.page.pageId, accessToken, mediaUrl: draft.mediaUrl! });
+      postId = story.postId;
+    } else if (draft.format === "REEL") {
       const reel = await publishReel({
         pageId: draft.page.pageId,
         accessToken,
