@@ -54,11 +54,10 @@ export async function POST(request: NextRequest) {
   const accessKey = process.env.S3_ACCESS_KEY_ID?.trim();
   const secretKey = process.env.S3_SECRET_ACCESS_KEY?.trim();
   const endpointValue = process.env.S3_ENDPOINT?.trim();
-  const publicBase = process.env.S3_PUBLIC_BASE_URL?.trim();
 
-  if (!bucket || !region || !accessKey || !secretKey || !endpointValue || !publicBase) {
+  if (!bucket || !region || !accessKey || !secretKey || !endpointValue) {
     return NextResponse.json({
-      error: "Media storage is not configured yet. Add S3_ENDPOINT and S3_PUBLIC_BASE_URL alongside the S3 bucket credentials in Railway.",
+      error: "Media storage is not configured yet. Configure the S3 bucket and credentials in Railway.",
     }, { status: 503 });
   }
 
@@ -111,8 +110,23 @@ export async function POST(request: NextRequest) {
   const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, createHash("sha256").update(canonicalRequest).digest("hex")].join(newline);
   const signature = hmac(signingKey(secretKey, dateStamp, region), stringToSign, "hex") as string;
   const uploadUrl = new URL(`${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`, endpoint.origin).toString();
-  const publicRoot = publicBase.endsWith("/") ? publicBase.slice(0, -1) : publicBase;
-  const mediaUrl = `${publicRoot}/${key.split("/").map(awsEncode).join("/")}`;
+
+  const readQuery: Record<string, string> = {
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": `${accessKey}/${scope}`,
+    "X-Amz-Date": amzDate,
+    "X-Amz-Expires": "604800",
+    "X-Amz-SignedHeaders": "host",
+  };
+  const readCanonicalQuery = Object.entries(readQuery)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${awsEncode(k)}=${awsEncode(v)}`)
+    .join("&");
+  const readCanonicalHeaders = `host:${host}${newline}`;
+  const readCanonicalRequest = ["GET", canonicalUri, readCanonicalQuery, readCanonicalHeaders, "host", "UNSIGNED-PAYLOAD"].join(newline);
+  const readStringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, createHash("sha256").update(readCanonicalRequest).digest("hex")].join(newline);
+  const readSignature = hmac(signingKey(secretKey, dateStamp, region), readStringToSign, "hex") as string;
+  const mediaUrl = new URL(`${canonicalUri}?${readCanonicalQuery}&X-Amz-Signature=${readSignature}`, endpoint.origin).toString();
 
   return NextResponse.json({
     uploadUrl,
