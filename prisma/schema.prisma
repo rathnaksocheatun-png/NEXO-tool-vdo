@@ -58,8 +58,9 @@ model AnalyticsSnapshot {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   pageId      String
   date        DateTime
-  views       Int      @default(0)
-  reach       Int      @default(0)
+  views       Int?
+  reach       Int?
+  engagements Int?
   reactions   Int      @default(0)
   comments    Int      @default(0)
   shares      Int      @default(0)
