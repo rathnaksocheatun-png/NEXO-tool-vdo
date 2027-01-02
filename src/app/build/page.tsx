@@ -117,7 +117,10 @@ export default function BuildPage() {
     try {
       const isImage = file.type.startsWith("image/");
       if (format === "PHOTO" && !isImage) throw new Error("Photo Post requires an image file.");
-      if ((format === "VIDEO" || format === "REEL") && !file.type.startsWith("video/")) throw new Error("Choose a video file for this format.");\n      if (format === "STORY" && !isImage && !["video/mp4", "video/quicktime"].includes(file.type)) throw new Error("Story video must be MP4 or MOV.");\n      if (format === "STORY" && isImage && !["image/jpeg", "image/png", "image/gif"].includes(file.type)) throw new Error("Story photo must be JPEG, PNG, or GIF.");\n      if (format === "STORY" && isImage && file.size > 10 * 1024 * 1024) throw new Error("Facebook Story photos must be 10 MB or smaller.");
+      if ((format === "VIDEO" || format === "REEL") && !file.type.startsWith("video/")) throw new Error("Choose a video file for this format.");
+      if (format === "STORY" && !isImage && !["video/mp4", "video/quicktime"].includes(file.type)) throw new Error("Story video must be MP4 or MOV.");
+      if (format === "STORY" && isImage && !["image/jpeg", "image/png", "image/gif"].includes(file.type)) throw new Error("Story photo must be JPEG, PNG, or GIF.");
+      if (format === "STORY" && isImage && file.size > 10 * 1024 * 1024) throw new Error("Facebook Story photos must be 10 MB or smaller.");
       const signResponse = await fetch("/api/media/upload-url", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fileName: file.name, contentType: file.type, sizeBytes: file.size }) });
       const signed = await signResponse.json();
       if (!signResponse.ok) throw new Error(signed.error || "Could not prepare upload.");
