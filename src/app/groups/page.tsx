@@ -31,7 +31,7 @@ export default function GroupsPage() {
   }, []);
 
   const selectedGroups = useMemo(() => groups.filter((group) => selected.includes(group.id)), [groups, selected]);
-  const queue = selectedGroups.filter((group) => /^https:\/\/(www\\.)?facebook\\.com\//i.test(group.url.trim()));
+  const queue = selectedGroups.filter((group) => /^https:\/\/(www\.)?facebook\.com\//i.test(group.url.trim()));
   const missingLinks = selectedGroups.length - queue.length;
   const currentGroup = queue[queueIndex] ?? null;
 
