@@ -14,7 +14,7 @@ type DraftItem = {
   pageRecordId: string;
   title: string;
   caption: string;
-  format: "VIDEO" | "REEL" | "STORY";
+  format: "TEXT" | "VIDEO" | "REEL" | "STORY";
   mediaUrl: string | null;
   watermarkText: string | null;
   status: string;
@@ -31,7 +31,7 @@ export default function BuildPage() {
 
   // AI suggestion state
   const [topic, setTopic] = useState("");
-  const [format, setFormat] = useState<"VIDEO" | "REEL" | "STORY">("VIDEO");
+  const [format, setFormat] = useState<"TEXT" | "VIDEO" | "REEL" | "STORY">("TEXT");
   const [language, setLanguage] = useState<"en" | "km">("en");
   const [suggestion, setSuggestion] = useState("");
   const [aiMode, setAiMode] = useState<string>("");
@@ -43,7 +43,7 @@ export default function BuildPage() {
   const [pageRecordId, setPageRecordId] = useState("");
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
-  const [watermarkText, setWatermarkText] = useState("");
+  const [watermarkText, setWatermarkText] = useState("");\n  const [mediaUrl, setMediaUrl] = useState("");
   const [saveBusy, setSaveBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -116,7 +116,7 @@ export default function BuildPage() {
         title,
         caption,
         format,
-        watermarkText: watermarkText.trim() || null,
+        watermarkText: watermarkText.trim() || null,\n        mediaUrl: format === "VIDEO" ? (mediaUrl.trim() || null) : null,
       };
       const url = editingId ? `/api/drafts/${editingId}` : "/api/drafts";
       const method = editingId ? "PATCH" : "POST";
@@ -143,7 +143,7 @@ export default function BuildPage() {
     setTitle(draft.title);
     setCaption(draft.caption);
     setFormat(draft.format);
-    setWatermarkText(draft.watermarkText || "");
+    setWatermarkText(draft.watermarkText || "");\n    setMediaUrl(draft.mediaUrl || "");
     setMessage(`Editing draft: "${draft.title}"`);
     setError("");
   }
@@ -199,8 +199,8 @@ export default function BuildPage() {
       <section className="hero">
         <div>
           <div className="eyebrow">NEXO BUILD STUDIO</div>
-          <h1>Build your next<br />video post.</h1>
-          <p className="muted">Generate a structured content draft, save it to your account, and prepare metadata for Facebook Video, Reel, or Story workflows.</p>
+          <h1>Create your next<br />Facebook post.</h1>
+          <p className="muted">Create Text and Video post drafts for your connected Facebook Pages. Publishing controls remain locked until the required Meta and infrastructure approvals are complete.</p>
         </div>
       </section>
 
@@ -220,7 +220,7 @@ export default function BuildPage() {
           <div className="eyebrow" style={{ marginBottom: 12 }}>1. CONTENT IDEA GENERATOR</div>
           <form onSubmit={generate} style={{ display: "grid", gap: 16 }}>
             <label>
-              What is your video about?
+              What is your post about?
               <textarea
                 required
                 minLength={3}
@@ -235,10 +235,10 @@ export default function BuildPage() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
               <label>
                 Format
-                <select value={format} onChange={(e) => setFormat(e.target.value as "VIDEO" | "REEL" | "STORY")} style={inputStyle}>
-                  <option value="VIDEO">Video</option>
+                <select value={format} onChange={(e) => setFormat(e.target.value as "TEXT" | "VIDEO" | "REEL" | "STORY")} style={inputStyle}>
+                  <option value="TEXT">Text Post</option>\n                  <option value="VIDEO">Video Post</option>
                   <option value="REEL">Reel</option>
-                  <option value="STORY">Story</option>
+                  <option value="STORY">Story (draft only)</option>
                 </select>
               </label>
               <label>
@@ -357,7 +357,7 @@ export default function BuildPage() {
                 )}
               </div>
               <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
-                Drafts are never auto-published. Live Video/Reel/Story publishing, video uploads, and watermark transcoding remain disabled until Meta App Review and private storage are configured.
+                Drafts are never auto-published. Text and Video drafts can be saved here; live publishing and direct video uploads remain disabled until Meta App Review, private storage, and the publishing worker are configured.
               </p>
             </form>
           )}
