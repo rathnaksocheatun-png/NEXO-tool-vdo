@@ -16,7 +16,7 @@ NEXO is a Next.js App Router + TypeScript + Prisma/PostgreSQL SaaS for managing 
 - **Quick publishing**: `POST /api/publish` supports Text, Photo, and Video posts for authenticated users who hold an app role while the Meta app is in Development Mode. It verifies authentication, Page ownership, CSRF, explicit destination confirmation, and a valid Page token. Meta App Review is required before opening the app to users who do not hold an app role. Reels and Stories remain disabled until their separate publishing flows are implemented and verified.
 - **Video upload & private storage**: Enabled when `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` are configured with an HTTPS S3-compatible endpoint. Large media files are never stored on the application container filesystem.
 - **Watermark rendering/transcoding**: Disabled until `WATERMARK_WORKER_URL` and object storage are configured.
-- **Automated Meta analytics ingestion**: `GET /api/analytics` returns only real stored `AnalyticsSnapshot` records owned by the user, or honest `no_pages` / `no_data` status. Note Meta's 2026 transition from reach/impressions to media views/viewers in Page Insights.
+- **Meta Page Insights sync**: `/dashboard` provides a per-Page Sync Insights action. `POST /api/analytics/sync` fetches the last 30 days of `page_media_view`, `page_total_media_view_unique`, and `page_post_engagements`, then stores only values actually returned by Meta. `GET /api/analytics` returns the user's stored snapshots. Insights require `read_insights`, `pages_read_engagement`, the Page ANALYZE task, and a Page with at least 100 likes; most metrics update about once per day.
 - **Legal/operator details**: Replace the contact placeholder in `/privacy` and `/data-deletion` with the verified legal operator details before public App Review submission.
 
 ## Meta App Review & permissions
@@ -25,8 +25,9 @@ NEXO requests the minimum required permissions for Page discovery and publishing
 - `pages_show_list`
 - `pages_read_engagement`
 - `pages_manage_posts`
+- `read_insights` (for Page Insights sync only)
 
-While in **Development Mode**, Standard Access works only for users holding a role on the Meta app (Admin, Developer, Tester). To serve external users, complete **Business Verification** and **Meta App Review** for Advanced Access on each permission, and configure the Data Deletion Callback URL to `https://nexo-tool.up.railway.app/api/meta/data-deletion`.
+While in **Development Mode**, Standard Access works only for users holding a role on the Meta app (Admin, Developer, Tester). To serve external users, complete **Business Verification** and **Meta App Review** for Advanced Access on each permission, and configure the Data Deletion Callback URL to `https://nexo-tool.up.railway.app/api/meta/data-deletion`. If `META_LOGIN_CONFIG_ID` is set, add `read_insights` to that Login for Business configuration before reconnecting the Page.
 
 ## Local development
 
