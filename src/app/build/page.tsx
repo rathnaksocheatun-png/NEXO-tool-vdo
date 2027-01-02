@@ -279,7 +279,7 @@ export default function BuildPage() {
         </div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 20 }}>
+      <div className="build-layout" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 20 }}>
         <section className="panel">
           <div className="eyebrow" style={{ marginBottom: 12 }}>1. CONTENT IDEA GENERATOR</div>
           <form onSubmit={generate} style={{ display: "grid", gap: 16 }}>
@@ -439,17 +439,6 @@ export default function BuildPage() {
                 <button className="button" disabled={publishBusy || uploading || !pageRecordId || !caption.trim() || ((format === "PHOTO" || format === "VIDEO") && !mediaUrl)}>
                   {publishBusy ? "Publishing…" : "Publish Now"}
                 </button>
-                {editingId && (
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => void publishDraft(editingId!)}
-                    disabled={publishBusy || uploading || !["TEXT", "PHOTO", "VIDEO"].includes(format)}
-                    style={{ background: "linear-gradient(135deg, #16a34a, #0d9488)", color: "#fff" }}
-                  >
-                    {publishBusy ? "Publishing…" : "Publish Now ↗"}
-                  </button>
-                )}
                 {editingId && (
                   <button
                     type="button"
