@@ -331,7 +331,7 @@ export default function BuildPage() {
                   <option value="PHOTO">Photo Post</option>
                   <option value="VIDEO">Video Post</option>
                   <option value="REEL">Reel</option>
-                  <option value="STORY">Story</option>
+                  <option value="STORY" disabled>Story (Coming soon)</option>
                 </select>
               </label>
               <label>
