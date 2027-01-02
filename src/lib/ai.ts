@@ -1,6 +1,6 @@
 export type AiSuggestionRequest = {
   topic: string;
-  format: "VIDEO" | "REEL" | "STORY";
+  format: "TEXT" | "PHOTO" | "VIDEO" | "REEL" | "STORY";
   language: "en" | "km";
 };
 
@@ -74,7 +74,7 @@ export async function generateContentSuggestion(
           {
             role: "system",
             content:
-              "You are a concise Facebook video content strategist. Respond with Hook, Caption, and CTA. Keep the output clear, safe, and free of exaggerated claims.",
+              "You are a concise Facebook content strategist. Adapt the draft to the requested format (text post, photo post, video, reel, or story). Keep the output clear, safe, and free of exaggerated claims.",
           },
           {
             role: "user",
