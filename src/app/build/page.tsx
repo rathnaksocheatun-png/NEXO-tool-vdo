@@ -45,6 +45,7 @@ export default function BuildPage() {
   const [caption, setCaption] = useState("");
   const [watermarkText, setWatermarkText] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
+  const [uploading, setUploading] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -103,6 +104,29 @@ export default function BuildPage() {
       setError(err instanceof Error ? err.message : "Request failed");
     } finally {
       setAiBusy(false);
+    }
+  }
+
+  async function uploadMedia(file?: File) {
+    if (!file) return;
+    setUploading(true);
+    setError("");
+    setMessage("");
+    try {
+      const isImage = file.type.startsWith("image/");
+      if (format === "PHOTO" && !isImage) throw new Error("Photo Post requires an image file.");
+      if ((format === "VIDEO" || format === "REEL") && !file.type.startsWith("video/")) throw new Error("Choose a video file for this format.");
+      const signResponse = await fetch("/api/media/upload-url", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fileName: file.name, contentType: file.type, sizeBytes: file.size }) });
+      const signed = await signResponse.json();
+      if (!signResponse.ok) throw new Error(signed.error || "Could not prepare upload.");
+      const putResponse = await fetch(signed.uploadUrl, { method: "PUT", headers: signed.headers, body: file });
+      if (!putResponse.ok) throw new Error("Upload failed. Check the storage bucket CORS settings and try again.");
+      setMediaUrl(signed.mediaUrl);
+      setMessage("Media uploaded successfully. Save the draft to keep it with your post.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed.");
+    } finally {
+      setUploading(false);
     }
   }
 
