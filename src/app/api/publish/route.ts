@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { logAudit } from "@/lib/audit";
 import { verifySameOrigin } from "@/lib/csrf";
-import { getMetaGraphBaseUrl, redactMetaError } from "@/lib/meta";
+import { getMetaGraphApiVersion, getMetaGraphBaseUrl, redactMetaError } from "@/lib/meta";
 import { decryptMetaToken } from "@/lib/token-crypto";
 import { prisma } from "@/lib/prisma";
 import { buildPublishIdempotencyKey } from "@/lib/publishing";
@@ -132,8 +132,8 @@ export async function POST(request: NextRequest) {
     scheduledAt: draft.scheduledAt?.toISOString() ?? null,
   });
 
-  if (!["TEXT", "PHOTO", "VIDEO"].includes(draft.format)) {
-    return NextResponse.json({ error: "Publish Now currently supports Text, Photo, and Video posts. Reels and Stories need their own publishing flow." }, { status: 422 });
+  if (!["TEXT", "PHOTO", "VIDEO", "REEL"].includes(draft.format)) {
+    return NextResponse.json({ error: "Publish Now currently supports Text, Photo, Video, and Reel posts. Stories are not enabled yet." }, { status: 422 });
   }
   if (!draft.caption.trim()) return NextResponse.json({ error: "Add a caption before publishing." }, { status: 400 });
 
