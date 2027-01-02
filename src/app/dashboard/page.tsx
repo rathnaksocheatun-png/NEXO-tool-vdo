@@ -146,6 +146,7 @@ function DashboardInner() {
         </a>
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <a href="/build" className="pill" style={{ textDecoration: "none" }}>Build Studio</a>
+          <a href="/groups" className="pill" style={{ textDecoration: "none" }}>Group Sharing</a>
           <a href="/data-deletion" className="pill" style={{ textDecoration: "none", borderColor: "var(--line)", color: "var(--muted)" }}>
             Account &amp; Deletion
           </a>
@@ -164,6 +165,7 @@ function DashboardInner() {
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <a href="/api/meta/connect" className="pill" style={{ textDecoration: "none" }}>Reconnect Facebook</a>
           <a href="/build" className="button" style={{ textDecoration: "none" }}>Open Build Studio ↗</a>
+          <a href="/groups" className="pill" style={{ textDecoration: "none" }}>Group Sharing Assistant ↗</a>
         </div>
       </section>
 
