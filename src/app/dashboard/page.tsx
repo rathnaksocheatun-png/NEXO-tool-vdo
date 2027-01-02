@@ -259,7 +259,7 @@ function DashboardInner() {
                 </div>
                 <h3>{page.name}</h3>
                 <p>Page ID: {page.pageId}<br />Saved drafts: {page.draftCount}</p>
-                <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
                   <a href="/build" className="pill" style={{ textDecoration: "none" }}>Quick post</a>
                   <button
                     type="button"
@@ -310,7 +310,7 @@ function DashboardInner() {
                     <tr key={row.id} style={{ borderBottom: "1px solid var(--line)" }}>
                       <td style={{ padding: "8px 6px" }}>{new Date(row.date).toISOString().slice(0, 10)}</td>
                       <td style={{ padding: "8px 6px" }}>{row.pageId}</td>
-                      <td style={{ padding: "8px 6px" }}>{row.views}</td>
+                      <td style={{ padding: "8px 6px" }}>{row.views ?? "—"}</td>
                       <td style={{ padding: "8px 6px" }}>{row.reach ?? "—"}</td>
                       <td style={{ padding: "8px 6px" }}>{row.engagements ?? "—"}</td>
                     </tr>
@@ -328,7 +328,7 @@ function DashboardInner() {
         <div className="tools">
           <div className="panel tool">
             <h3>Meta Graph API</h3>
-            <p>Configured version: <code>{health?.metaGraphApiVersion || "v27.0"}</code>. Required permissions for public publishing: <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code>.</p>
+            <p>Configured version: <code>{health?.metaGraphApiVersion || "v27.0"}</code>. Publishing: <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code>. Insights: <code>read_insights</code> plus the Page ANALYZE task.</p>
           </div>
           <div className="panel tool">
             <h3>Media Storage &amp; Upload</h3>
