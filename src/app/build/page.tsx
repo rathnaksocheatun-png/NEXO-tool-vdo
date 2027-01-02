@@ -41,6 +41,7 @@ export default function BuildPage() {
   // Persistent draft form state
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pageRecordId, setPageRecordId] = useState("");
+  const [selectedPageIds, setSelectedPageIds] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
   const [watermarkText, setWatermarkText] = useState("");
@@ -67,6 +68,7 @@ export default function BuildPage() {
         setPages(pd.pages);
         if (pd.pages.length > 0 && !pageRecordId) {
           setPageRecordId(pd.pages[0].id);
+          setSelectedPageIds([pd.pages[0].id]);
         }
       }
       if (draftsRes.ok) {
@@ -131,41 +133,64 @@ export default function BuildPage() {
   }
 
   async function quickPublish() {
-    if (!pageRecordId) { setError("Connect or select a Facebook Page first."); return; }
+    if (selectedPageIds.length === 0) { setError("Select at least one Facebook Page."); return; }
+    if (selectedPageIds.length > 4) { setError("You can publish to up to 4 Pages at a time."); return; }
+    if (editingId && selectedPageIds.length !== 1) { setError("An existing draft can be edited for one Page at a time. Start a new post to publish to multiple Pages."); return; }
     if (!caption.trim()) { setError("Add a caption before publishing."); return; }
     if ((format === "PHOTO" || format === "VIDEO") && !mediaUrl) { setError("Upload your image or video first."); return; }
     if (!["TEXT", "PHOTO", "VIDEO"].includes(format)) { setError("Quick Publish supports Text, Photo and Video for now."); return; }
-    const page = pages.find((item) => item.id === pageRecordId);
-    if (!window.confirm(`Publish this ${format.toLowerCase()} post to ${page?.name || "your selected Facebook Page"} now?`)) return;
+
+    const selectedPages = pages.filter((item) => selectedPageIds.includes(item.id));
+    if (selectedPages.length !== selectedPageIds.length) { setError("One or more selected Pages are no longer connected. Refresh and try again."); return; }
+    const destinations = selectedPages.map((page) => page.name).join(", ");
+    if (!window.confirm(`Publish this ${format.toLowerCase()} post to ${selectedPages.length} Facebook Page(s): ${destinations}?`)) return;
+
     setPublishBusy(true); setError(""); setMessage("");
+    const outcomes: Array<{ pageName: string; success: boolean; detail?: string }> = [];
     try {
-      const payload = {
-        pageRecordId,
-        title: (title.trim() || caption.trim().slice(0, 100) || "Quick post").slice(0, 140),
-        caption: caption.trim(),
-        format,
-        mediaUrl: mediaUrl.trim() || null,
-        watermarkText: watermarkText.trim() || null,
-      };
-      const draftResponse = await fetch(editingId ? `/api/drafts/${editingId}` : "/api/drafts", {
-        method: editingId ? "PATCH" : "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const draftData = await draftResponse.json();
-      if (!draftResponse.ok || !draftData.draft?.id) throw new Error(draftData.error || "Could not prepare the post.");
-      const publishResponse = await fetch("/api/publish", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ draftId: draftData.draft.id, confirmDestination: true, idempotencyKey: crypto.randomUUID() }),
-      });
-      const result = await publishResponse.json();
-      if (!publishResponse.ok) throw new Error(result.error || "Facebook publishing failed.");
-      setMessage(`Published successfully to ${result.pageName || page?.name || "Facebook Page"}.`);
+      for (const page of selectedPages) {
+        try {
+          const payload = {
+            pageRecordId: page.id,
+            title: (title.trim() || caption.trim().slice(0, 100) || "Quick post").slice(0, 140),
+            caption: caption.trim(),
+            format,
+            mediaUrl: mediaUrl.trim() || null,
+            watermarkText: watermarkText.trim() || null,
+          };
+          const draftResponse = await fetch(editingId ? `/api/drafts/${editingId}` : "/api/drafts", {
+            method: editingId ? "PATCH" : "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const draftData = await draftResponse.json();
+          if (!draftResponse.ok || !draftData.draft?.id) {
+            throw new Error(draftData.error || "Could not prepare the post.");
+          }
+
+          const publishResponse = await fetch("/api/publish", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ draftId: draftData.draft.id, confirmDestination: true, idempotencyKey: crypto.randomUUID() }),
+          });
+          const result = await publishResponse.json();
+          if (!publishResponse.ok) throw new Error(result.error || "Facebook publishing failed.");
+          outcomes.push({ pageName: result.pageName || page.name, success: true });
+        } catch (err) {
+          outcomes.push({
+            pageName: page.name,
+            success: false,
+            detail: err instanceof Error ? err.message : "Facebook publishing failed.",
+          });
+        }
+      }
+
+      const successCount = outcomes.filter((item) => item.success).length;
+      const failed = outcomes.filter((item) => !item.success);
+      const failedSummary = failed.map((item) => `${item.pageName}: ${item.detail}`).join(" | ");
+      setMessage(`Published to ${successCount} of ${outcomes.length} selected Page(s).${failedSummary ? ` Failed: ${failedSummary}. Saved failed posts can be retried from Your Saved Drafts.` : ""}`);
       setEditingId(null); setTitle(""); setCaption(""); setMediaUrl(""); setWatermarkText(""); setSuggestion("");
       await loadWorkspace();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Facebook publishing failed.");
     } finally {
       setPublishBusy(false);
     }
@@ -202,6 +227,7 @@ export default function BuildPage() {
   function reopenDraft(draft: DraftItem) {
     setEditingId(draft.id);
     setPageRecordId(draft.pageRecordId);
+    setSelectedPageIds([draft.pageRecordId]);
     setTitle(draft.title);
     setCaption(draft.caption);
     setFormat(draft.format);
@@ -213,6 +239,7 @@ export default function BuildPage() {
 
   function resetDraftForm() {
     setEditingId(null);
+    setSelectedPageIds(pageRecordId ? [pageRecordId] : []);
     setTitle("");
     setCaption("");
     setWatermarkText("");
@@ -366,14 +393,39 @@ export default function BuildPage() {
             </div>
           ) : (
             <form onSubmit={(event) => { event.preventDefault(); void quickPublish(); }} style={{ display: "grid", gap: 14 }}>
-              <label>
-                Target Facebook Page
-                <select required value={pageRecordId} onChange={(e) => setPageRecordId(e.target.value)} style={inputStyle}>
+              <div>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <strong>Target Facebook Pages</strong>
+                  <span className="pill">{selectedPageIds.length}/4 selected</span>
+                </div>
+                <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
                   {pages.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name} ({p.pageId})</option>
+                    <label key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: 11, border: "1px solid var(--line)", borderRadius: 10, background: selectedPageIds.includes(p.id) ? "#142139" : "#0b1422" }}>
+                      <input
+                        type="checkbox"
+                        checked={selectedPageIds.includes(p.id)}
+                        disabled={publishBusy || (!selectedPageIds.includes(p.id) && selectedPageIds.length >= 4)}
+                        onChange={(event) => {
+                          if (event.target.checked && selectedPageIds.length >= 4) {
+                            setError("You can select up to 4 Pages at a time.");
+                            return;
+                          }
+                          setSelectedPageIds((current) => event.target.checked
+                            ? [...current.filter((id) => id !== p.id), p.id]
+                            : current.filter((id) => id !== p.id));
+                          setError("");
+                        }}
+                        style={{ width: 18, height: 18, accentColor: "var(--cyan)" }}
+                      />
+                      <span style={{ minWidth: 0 }}>
+                        <strong>{p.name}</strong>
+                        <span className="muted" style={{ display: "block", fontSize: 11 }}>Page ID: {p.pageId}</span>
+                      </span>
+                    </label>
                   ))}
-                </select>
-              </label>
+                </div>
+                <p className="muted" style={{ fontSize: 12, margin: "7px 0 0" }}>Select up to 4 Pages. NEXO publishes one by one and reports each result.</p>
+              </div>
               <label>
                 Post title (optional)
                 <input
@@ -436,8 +488,8 @@ export default function BuildPage() {
                 />
               </label>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <button className="button" disabled={publishBusy || uploading || !pageRecordId || !caption.trim() || ((format === "PHOTO" || format === "VIDEO") && !mediaUrl)}>
-                  {publishBusy ? "Publishing…" : "Publish Now"}
+                <button className="button" disabled={publishBusy || uploading || selectedPageIds.length === 0 || !caption.trim() || ((format === "PHOTO" || format === "VIDEO") && !mediaUrl)}>
+                  {publishBusy ? "Publishing…" : selectedPageIds.length > 1 ? `Publish to ${selectedPageIds.length} Pages` : "Publish Now"}
                 </button>
                 {editingId && (
                   <button
