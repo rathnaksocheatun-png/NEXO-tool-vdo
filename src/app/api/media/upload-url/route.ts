@@ -88,7 +88,7 @@ export async function POST(request: NextRequest) {
 
   const key = `users/${user.id}/${randomUUID()}.${extension}`;
   const now = new Date();
-  const amzDate = now.toISOString().replaceAll("-", "").replaceAll(":", "").replace(".", "");
+  const amzDate = now.toISOString().slice(0, 19).replaceAll("-", "").replaceAll(":", "") + "Z";
   const dateStamp = amzDate.slice(0, 8);
   const scope = `${dateStamp}/${region}/s3/aws4_request`;
   const host = endpoint.host;
