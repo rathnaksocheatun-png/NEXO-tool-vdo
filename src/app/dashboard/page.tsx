@@ -32,7 +32,7 @@ type HealthStatus = {
 type AnalyticsState = {
   status: string;
   note?: string;
-  snapshots: Array<{ id: string; pageId: string; date: string; views: number; reach: number; reactions: number; comments: number; shares: number }>;
+  snapshots: Array<{ id: string; pageId: string; date: string; views: number | null; reach: number | null; engagements: number | null }>;
 };
 
 function DashboardInner() {
@@ -45,6 +45,8 @@ function DashboardInner() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyPageId, setBusyPageId] = useState<string | null>(null);
+  const [syncingPageId, setSyncingPageId] = useState<string | null>(null);
+  const [analyticsNotice, setAnalyticsNotice] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -111,6 +113,28 @@ function DashboardInner() {
   async function signOut() {
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.href = "/";
+  }
+
+  async function syncAnalytics(pageRecordId: string, pageName: string) {
+    setSyncingPageId(pageRecordId);
+    setError("");
+    setAnalyticsNotice("");
+    try {
+      const response = await fetch("/api/analytics/sync", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pageRecordId, days: 30 }),
+      });
+      const data = (await response.json()) as { error?: string; message?: string; status?: string };
+      if (!response.ok) throw new Error(data.error || "Could not sync Page Insights.");
+      setAnalyticsNotice(data.message || `Insights sync finished for ${pageName}.`);
+      const analyticsRes = await fetch("/api/analytics", { cache: "no-store" });
+      if (analyticsRes.ok) setAnalytics((await analyticsRes.json()) as AnalyticsState);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not sync Page Insights.");
+    } finally {
+      setSyncingPageId(null);
+    }
   }
 
   if (loading) {
@@ -236,7 +260,16 @@ function DashboardInner() {
                 <h3>{page.name}</h3>
                 <p>Page ID: {page.pageId}<br />Saved drafts: {page.draftCount}</p>
                 <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                  <a href="/build" className="pill" style={{ textDecoration: "none" }}>Draft post</a>
+                  <a href="/build" className="pill" style={{ textDecoration: "none" }}>Quick post</a>
+                  <button
+                    type="button"
+                    className="pill"
+                    disabled={syncingPageId === page.id || !page.hasToken}
+                    onClick={() => void syncAnalytics(page.id, page.name)}
+                    style={{ background: "transparent", cursor: "pointer" }}
+                  >
+                    {syncingPageId === page.id ? "Syncing…" : "Sync Insights"}
+                  </button>
                   <button
                     disabled={busyPageId === page.id}
                     onClick={() => disconnectPage(page.id, page.name)}
@@ -255,6 +288,7 @@ function DashboardInner() {
       <section className="section">
         <h2>Analytics</h2>
         <div className="panel">
+          {analyticsNotice && <p role="status" className="muted" style={{ marginTop: 0 }}>{analyticsNotice}</p>}
           {!analytics || analytics.status !== "ok" ? (
             <p className="muted" style={{ margin: 0, lineHeight: 1.6 }}>
               {analytics?.note || "No analytics snapshots available yet. NEXO never fabricates metrics."}
@@ -267,10 +301,8 @@ function DashboardInner() {
                     <th style={{ padding: "8px 6px" }}>Date</th>
                     <th style={{ padding: "8px 6px" }}>Page ID</th>
                     <th style={{ padding: "8px 6px" }}>Views</th>
-                    <th style={{ padding: "8px 6px" }}>Reach</th>
-                    <th style={{ padding: "8px 6px" }}>Reactions</th>
-                    <th style={{ padding: "8px 6px" }}>Comments</th>
-                    <th style={{ padding: "8px 6px" }}>Shares</th>
+                    <th style={{ padding: "8px 6px" }}>Unique viewers</th>
+                    <th style={{ padding: "8px 6px" }}>Post engagements</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -279,16 +311,15 @@ function DashboardInner() {
                       <td style={{ padding: "8px 6px" }}>{new Date(row.date).toISOString().slice(0, 10)}</td>
                       <td style={{ padding: "8px 6px" }}>{row.pageId}</td>
                       <td style={{ padding: "8px 6px" }}>{row.views}</td>
-                      <td style={{ padding: "8px 6px" }}>{row.reach}</td>
-                      <td style={{ padding: "8px 6px" }}>{row.reactions}</td>
-                      <td style={{ padding: "8px 6px" }}>{row.comments}</td>
-                      <td style={{ padding: "8px 6px" }}>{row.shares}</td>
+                      <td style={{ padding: "8px 6px" }}>{row.reach ?? "—"}</td>
+                      <td style={{ padding: "8px 6px" }}>{row.engagements ?? "—"}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
+          <p className="muted" style={{ fontSize: 12, lineHeight: 1.6, marginBottom: 0 }}>Use Sync Insights on a connected Page to refresh the last 30 days. Meta may update metrics about once per day; Insights require read_insights, the Page ANALYZE task, and at least 100 Page likes.</p>
         </div>
       </section>
 
