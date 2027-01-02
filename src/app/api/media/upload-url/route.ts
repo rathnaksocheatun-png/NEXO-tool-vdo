@@ -105,9 +105,10 @@ export async function POST(request: NextRequest) {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${awsEncode(k)}=${awsEncode(v)}`)
     .join("&");
-  const canonicalHeaders = `content-type:${contentType}\\nhost:${host}\\n`;
-  const canonicalRequest = ["PUT", canonicalUri, canonicalQuery, canonicalHeaders, "content-type;host", "UNSIGNED-PAYLOAD"].join("\\n");
-  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, createHash("sha256").update(canonicalRequest).digest("hex")].join("\\n");
+  const newline = String.fromCharCode(10);
+  const canonicalHeaders = [`content-type:${contentType}`, `host:${host}`, ""].join(newline);
+  const canonicalRequest = ["PUT", canonicalUri, canonicalQuery, canonicalHeaders, "content-type;host", "UNSIGNED-PAYLOAD"].join(newline);
+  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, createHash("sha256").update(canonicalRequest).digest("hex")].join(newline);
   const signature = hmac(signingKey(secretKey, dateStamp, region), stringToSign, "hex") as string;
   const uploadUrl = new URL(`${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`, endpoint.origin).toString();
   const publicRoot = publicBase.endsWith("/") ? publicBase.slice(0, -1) : publicBase;
