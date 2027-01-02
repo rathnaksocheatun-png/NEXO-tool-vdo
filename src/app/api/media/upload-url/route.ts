@@ -88,11 +88,12 @@ export async function POST(request: NextRequest) {
 
   const key = `users/${user.id}/${randomUUID()}.${extension}`;
   const now = new Date();
-  const amzDate = now.toISOString().replace(/[:-]|\\.\\d{3}/g, "");
+  const amzDate = now.toISOString().replaceAll("-", "").replaceAll(":", "").replace(".", "");
   const dateStamp = amzDate.slice(0, 8);
   const scope = `${dateStamp}/${region}/s3/aws4_request`;
   const host = endpoint.host;
-  const canonicalUri = `${endpoint.pathname.replace(/\\/$/, "")}/${awsEncode(bucket)}/${key.split("/").map(awsEncode).join("/")}`;
+  const endpointPath = endpoint.pathname.endsWith("/") ? endpoint.pathname.slice(0, -1) : endpoint.pathname;
+  const canonicalUri = `${endpointPath}/${awsEncode(bucket)}/${key.split("/").map(awsEncode).join("/")}`;
   const query: Record<string, string> = {
     "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
     "X-Amz-Credential": `${accessKey}/${scope}`,
@@ -109,7 +110,8 @@ export async function POST(request: NextRequest) {
   const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, createHash("sha256").update(canonicalRequest).digest("hex")].join("\\n");
   const signature = hmac(signingKey(secretKey, dateStamp, region), stringToSign, "hex") as string;
   const uploadUrl = new URL(`${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`, endpoint.origin).toString();
-  const mediaUrl = `${publicBase.replace(/\\/$/, "")}/${key.split("/").map(awsEncode).join("/")}`;
+  const publicRoot = publicBase.endsWith("/") ? publicBase.slice(0, -1) : publicBase;
+  const mediaUrl = `${publicRoot}/${key.split("/").map(awsEncode).join("/")}`;
 
   return NextResponse.json({
     uploadUrl,
