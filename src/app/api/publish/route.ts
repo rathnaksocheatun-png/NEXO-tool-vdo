@@ -12,7 +12,84 @@ import { publishRequestSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
-type GraphPublishResult = { id?: string; post_id?: string; error?: { message?: string; code?: number; error_subcode?: number } };
+type GraphPublishResult = {
+  id?: string;
+  post_id?: string;
+  video_id?: string;
+  upload_url?: string;
+  success?: boolean;
+  error?: { message?: string; code?: number; error_subcode?: number };
+};
+
+async function publishReel(params: {
+  pageId: string;
+  accessToken: string;
+  mediaUrl: string;
+  caption: string;
+  title: string;
+}) {
+  const { pageId, accessToken, mediaUrl, caption, title } = params;
+  const graphBase = getMetaGraphBaseUrl();
+  const startParams = new URLSearchParams({
+    access_token: accessToken,
+    upload_phase: "START",
+  });
+  const startResponse = await fetch(`${graphBase}/${encodeURIComponent(pageId)}/video_reels`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: startParams.toString(),
+    cache: "no-store",
+    signal: AbortSignal.timeout(120_000),
+  });
+  const startResult = (await startResponse.json().catch(() => ({}))) as GraphPublishResult;
+  if (!startResponse.ok || startResult.error || !startResult.video_id) {
+    throw new Error(redactMetaError(startResult.error?.message || "Meta could not start the Reel upload."));
+  }
+
+  const videoId = startResult.video_id;
+  const uploadResponse = await fetch(
+    `https://rupload.facebook.com/video-upload/${getMetaGraphApiVersion()}/${encodeURIComponent(videoId)}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `OAuth ${accessToken}`,
+        file_url: mediaUrl,
+        "User-Agent": "NEXO",
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(120_000),
+    },
+  );
+  const uploadResult = (await uploadResponse.json().catch(() => ({}))) as GraphPublishResult;
+  if (!uploadResponse.ok || uploadResult.error || uploadResult.success === false) {
+    throw new Error(redactMetaError(uploadResult.error?.message || "Meta could not fetch the hosted Reel video."));
+  }
+
+  const finishParams = new URLSearchParams({
+    access_token: accessToken,
+    video_id: videoId,
+    upload_phase: "FINISH",
+    video_state: "PUBLISHED",
+    description: caption,
+  });
+  if (title.trim()) finishParams.set("title", title.trim().slice(0, 140));
+  const finishResponse = await fetch(`${graphBase}/${encodeURIComponent(pageId)}/video_reels`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: finishParams.toString(),
+    cache: "no-store",
+    signal: AbortSignal.timeout(120_000),
+  });
+  const finishResult = (await finishResponse.json().catch(() => ({}))) as GraphPublishResult;
+  if (!finishResponse.ok || finishResult.error || finishResult.success === false) {
+    throw new Error(redactMetaError(finishResult.error?.message || "Meta could not finish publishing the Reel."));
+  }
+
+  return {
+    videoId,
+    postId: finishResult.post_id || finishResult.id || videoId,
+  };
+}
 
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
@@ -81,31 +158,42 @@ export async function POST(request: NextRequest) {
 
   try {
     const accessToken = decryptMetaToken(draft.page.accessTokenEnc);
-    const endpoint = draft.format === "TEXT" ? "feed" : draft.format === "PHOTO" ? "photos" : "videos";
-    const params = new URLSearchParams({ access_token: accessToken });
-    if (draft.format === "TEXT") params.set("message", draft.caption);
-    if (draft.format === "PHOTO") {
-      params.set("url", draft.mediaUrl!);
-      params.set("caption", draft.caption);
-    }
-    if (draft.format === "VIDEO") {
-      params.set("file_url", draft.mediaUrl!);
-      params.set("description", draft.caption);
-    }
+    let postId: string;
+    if (draft.format === "REEL") {
+      const reel = await publishReel({
+        pageId: draft.page.pageId,
+        accessToken,
+        mediaUrl: draft.mediaUrl!,
+        caption: draft.caption,
+        title: draft.title,
+      });
+      postId = reel.postId;
+    } else {
+      const endpoint = draft.format === "TEXT" ? "feed" : draft.format === "PHOTO" ? "photos" : "videos";
+      const params = new URLSearchParams({ access_token: accessToken });
+      if (draft.format === "TEXT") params.set("message", draft.caption);
+      if (draft.format === "PHOTO") {
+        params.set("url", draft.mediaUrl!);
+        params.set("caption", draft.caption);
+      }
+      if (draft.format === "VIDEO") {
+        params.set("file_url", draft.mediaUrl!);
+        params.set("description", draft.caption);
+      }
 
-    const response = await fetch(`${getMetaGraphBaseUrl()}/${encodeURIComponent(draft.page.pageId)}/${endpoint}`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: params.toString(),
-      cache: "no-store",
-      signal: AbortSignal.timeout(120_000),
-    });
-    const result = (await response.json().catch(() => ({}))) as GraphPublishResult;
-    if (!response.ok || result.error || !(result.id || result.post_id)) {
-      throw new Error(redactMetaError(result.error?.message || "Meta did not confirm that the post was published."));
+      const response = await fetch(`${getMetaGraphBaseUrl()}/${encodeURIComponent(draft.page.pageId)}/${endpoint}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: params.toString(),
+        cache: "no-store",
+        signal: AbortSignal.timeout(120_000),
+      });
+      const result = (await response.json().catch(() => ({}))) as GraphPublishResult;
+      if (!response.ok || result.error || !(result.id || result.post_id)) {
+        throw new Error(redactMetaError(result.error?.message || "Meta did not confirm that the post was published."));
+      }
+      postId = result.id || result.post_id!;
     }
-
-    const postId = result.id || result.post_id!;
     await prisma.publishJob.update({
       where: { id: draft.id },
       data: { status: "PUBLISHED", metaPostId: postId, publishedAt: new Date() },
