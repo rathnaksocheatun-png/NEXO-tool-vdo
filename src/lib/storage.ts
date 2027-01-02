@@ -11,7 +11,10 @@ export function getStorageStatus(): StorageStatus {
   const region = process.env.S3_REGION?.trim() || null;
   const accessKey = process.env.S3_ACCESS_KEY_ID?.trim() || null;
   const secretKey = process.env.S3_SECRET_ACCESS_KEY?.trim() || null;
-  const configured = Boolean(bucket && region && accessKey && secretKey);
+  const endpoint = process.env.S3_ENDPOINT?.trim() || null;
+  let endpointIsSecure = false;
+  try { endpointIsSecure = Boolean(endpoint && new URL(endpoint).protocol === "https:"); } catch { endpointIsSecure = false; }
+  const configured = Boolean(bucket && region && accessKey && secretKey && endpointIsSecure);
   const watermarkWorkerConfigured = Boolean(configured && process.env.WATERMARK_WORKER_URL?.trim());
 
   return {
@@ -23,7 +26,7 @@ export function getStorageStatus(): StorageStatus {
       ? watermarkWorkerConfigured
         ? "Object storage and watermark worker are configured."
         : "Object storage is configured. Watermark transcoding worker (WATERMARK_WORKER_URL) is not configured."
-      : "Video upload and watermark processing are safely disabled. Configure S3_BUCKET, S3_REGION, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY (and WATERMARK_WORKER_URL for transcoding) to enable private media storage.",
+      : "Video upload and watermark processing are safely disabled. Configure S3_BUCKET, S3_REGION, S3_ENDPOINT, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY (and WATERMARK_WORKER_URL for transcoding) to enable private media storage.",
   };
 }
 
