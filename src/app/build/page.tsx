@@ -14,7 +14,7 @@ type DraftItem = {
   pageRecordId: string;
   title: string;
   caption: string;
-  format: "VIDEO" | "REEL" | "STORY";
+  format: "TEXT" | "PHOTO" | "VIDEO" | "REEL" | "STORY";
   mediaUrl: string | null;
   watermarkText: string | null;
   status: string;
@@ -31,7 +31,7 @@ export default function BuildPage() {
 
   // AI suggestion state
   const [topic, setTopic] = useState("");
-  const [format, setFormat] = useState<"VIDEO" | "REEL" | "STORY">("VIDEO");
+  const [format, setFormat] = useState<"TEXT" | "PHOTO" | "VIDEO" | "REEL" | "STORY">("TEXT");
   const [language, setLanguage] = useState<"en" | "km">("en");
   const [suggestion, setSuggestion] = useState("");
   const [aiMode, setAiMode] = useState<string>("");
@@ -44,6 +44,7 @@ export default function BuildPage() {
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
   const [watermarkText, setWatermarkText] = useState("");
+  const [mediaUrl, setMediaUrl] = useState("");
   const [saveBusy, setSaveBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -89,7 +90,7 @@ export default function BuildPage() {
       const r = await fetch("/api/phase5/ai-suggest", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ topic, format, language }),
+        body: JSON.stringify({ topic, format: format === "TEXT" || format === "PHOTO" ? "VIDEO" : format, language }),
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || "Could not generate draft");
@@ -116,6 +117,7 @@ export default function BuildPage() {
         title,
         caption,
         format,
+        mediaUrl: mediaUrl.trim() || null,
         watermarkText: watermarkText.trim() || null,
       };
       const url = editingId ? `/api/drafts/${editingId}` : "/api/drafts";
@@ -144,6 +146,7 @@ export default function BuildPage() {
     setCaption(draft.caption);
     setFormat(draft.format);
     setWatermarkText(draft.watermarkText || "");
+    setMediaUrl(draft.mediaUrl || "");
     setMessage(`Editing draft: "${draft.title}"`);
     setError("");
   }
@@ -153,6 +156,7 @@ export default function BuildPage() {
     setTitle("");
     setCaption("");
     setWatermarkText("");
+    setMediaUrl("");
     setMessage("");
     setError("");
   }
@@ -199,8 +203,8 @@ export default function BuildPage() {
       <section className="hero">
         <div>
           <div className="eyebrow">NEXO BUILD STUDIO</div>
-          <h1>Build your next<br />video post.</h1>
-          <p className="muted">Generate a structured content draft, save it to your account, and prepare metadata for Facebook Video, Reel, or Story workflows.</p>
+          <h1>Build your next<br />Facebook post.</h1>
+          <p className="muted">Create Text, Photo, Video, Reel, or Story drafts for your connected Facebook Page. Drafts stay private until you explicitly publish them.</p>
         </div>
       </section>
 
@@ -220,7 +224,7 @@ export default function BuildPage() {
           <div className="eyebrow" style={{ marginBottom: 12 }}>1. CONTENT IDEA GENERATOR</div>
           <form onSubmit={generate} style={{ display: "grid", gap: 16 }}>
             <label>
-              What is your video about?
+              What is your post about?
               <textarea
                 required
                 minLength={3}
@@ -235,8 +239,10 @@ export default function BuildPage() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
               <label>
                 Format
-                <select value={format} onChange={(e) => setFormat(e.target.value as "VIDEO" | "REEL" | "STORY")} style={inputStyle}>
-                  <option value="VIDEO">Video</option>
+                <select value={format} onChange={(e) => setFormat(e.target.value as "TEXT" | "PHOTO" | "VIDEO" | "REEL" | "STORY")} style={inputStyle}>
+                  <option value="TEXT">Text Post</option>
+                  <option value="PHOTO">Photo Post</option>
+                  <option value="VIDEO">Video Post</option>
                   <option value="REEL">Reel</option>
                   <option value="STORY">Story</option>
                 </select>
@@ -327,7 +333,17 @@ export default function BuildPage() {
                   rows={5}
                   value={caption}
                   onChange={(e) => setCaption(e.target.value)}
-                  placeholder="Write or paste your video caption…"
+                  placeholder="Write your Facebook post caption or message…"
+                  style={inputStyle}
+                />
+              </label>
+              <label>
+                Media URL (optional — HTTPS link only; direct file upload is not enabled yet)
+                <input
+                  type="url"
+                  value={mediaUrl}
+                  onChange={(e) => setMediaUrl(e.target.value)}
+                  placeholder="https://your-private-storage.example/media.jpg"
                   style={inputStyle}
                 />
               </label>
@@ -357,7 +373,7 @@ export default function BuildPage() {
                 )}
               </div>
               <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", lineHeight: 1.5 }}>
-                Drafts are never auto-published. Live Video/Reel/Story publishing, video uploads, and watermark transcoding remain disabled until Meta App Review and private storage are configured.
+                Drafts are never auto-published. Direct photo/video uploads and live publishing remain disabled until private storage, the media pipeline, Meta App Review, and the publishing worker are configured.
               </p>
             </form>
           )}
