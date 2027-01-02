@@ -166,8 +166,6 @@ export default function GroupsPage() {
             <button type="button" className="button" onClick={openCurrentGroup}>Open in Facebook ↗</button>
             <button type="button" className="pill" disabled={queueIndex >= queue.length - 1} onClick={() => setQueueIndex((n) => n + 1)} style={{ background: "transparent" }}>Next Group →</button>
             <button type="button" className="pill" onClick={() => setQueueIndex(0)} style={{ background: "transparent" }}>Start again</button>
-            <button type="button" className="pill" disabled={queueIndex >= queue.length - 1} onClick={() => setQueueIndex((n) => n + 1)} style={{ background: "transparent" }}>Next Group →</button>
-            <button type="button" className="pill" onClick={() => setQueueIndex(0)} style={{ background: "transparent" }}>Start again</button>
           </div>
         </div>}
         <p className="muted" style={{ fontSize: 12, lineHeight: 1.6 }}>NEXO only opens the Group link. Review the Group rules and manually paste the caption, attach media and tap Post in Facebook.</p>
