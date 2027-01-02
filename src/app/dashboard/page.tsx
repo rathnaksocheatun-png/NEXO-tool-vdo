@@ -145,7 +145,7 @@ function DashboardInner() {
           NE<span>X</span>O
         </a>
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-          <a href="/build" className="pill" style={{ textDecoration: "none" }}>Build Studio</a>
+          <a href="/build" className="pill" style={{ textDecoration: "none" }}>Publish Studio</a>
           <a href="/data-deletion" className="pill" style={{ textDecoration: "none", borderColor: "var(--line)", color: "var(--muted)" }}>
             Account &amp; Deletion
           </a>
@@ -159,11 +159,11 @@ function DashboardInner() {
         <div>
           <div className="eyebrow">WORKSPACE DASHBOARD</div>
           <h1>Hello, {user.name || "Creator"}.</h1>
-          <p className="muted">Manage your connected Facebook Pages, saved drafts, and publishing readiness.</p>
+          <p className="muted">Publish content to your Facebook Pages, manage drafts, and track your workspace readiness.</p>
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <a href="/api/meta/connect" className="pill" style={{ textDecoration: "none" }}>Reconnect Facebook</a>
-          <a href="/build" className="button" style={{ textDecoration: "none" }}>Open Build Studio ↗</a>
+          <a href="/build" className="button" style={{ textDecoration: "none" }}>Open Publish Studio ↗</a>
         </div>
       </section>
 

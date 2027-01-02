@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const CONTENT_FORMATS = ["VIDEO", "REEL", "STORY"] as const;
+export const CONTENT_FORMATS = ["TEXT", "VIDEO", "REEL", "STORY"] as const;
 export const LANGUAGES = ["en", "km"] as const;
 export const WATERMARK_POSITIONS = [
   "top-left",
